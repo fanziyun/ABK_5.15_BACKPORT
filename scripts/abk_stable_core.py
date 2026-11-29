@@ -4751,12 +4751,12 @@ static int sailboat_unfairmem_parse_scene(char *buf, int *mode, pid_t *tids)
 		if (nr == 0) {
 			if (kstrtoint(token, 10, mode))
 				return -EINVAL;
-		} else if (nr > SAILBOAT_UNFAIRMEM_TIDS ||
-			   kstrtoint(token, 10, &tids[nr - 1]) ||
+		} else if (kstrtoint(token, 10, &tids[nr - 1]) ||
 			   tids[nr - 1] < 0) {
 			return -EINVAL;
 		}
-		nr++;
+		if (++nr > SAILBOAT_UNFAIRMEM_TIDS)
+			break;
 	}
 	if (!nr || (nr == 1 && sailboat_unfairmem_active_mode(*mode)))
 		return -EINVAL;

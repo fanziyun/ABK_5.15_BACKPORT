@@ -216,7 +216,11 @@ int main(void)
     expect_hooks(&tids[1], true);
     assert(scene("2") == -EINVAL);
     assert(scene("2 1 -5") == -EINVAL);
-    assert(scene("2 1 2 3 4 5") == -EINVAL);
+    assert(scene("1 1 2 3 4 5 7") == 13);
+    expect_scene("BOOST_SCENE: 1\n5 PID Array:\n1 2 3 4 6 \n");
+    expect_hooks(&tids[4], true);
+    expect_hooks(&tids[5], false);
+    expect_hooks(&tids[6], true);
     assert(scene("2 2147483648") == -EINVAL);
     assert(sailboat_unfairmem_scene_write(NULL, "2 1\0 2", 6, NULL) == -EINVAL);
     assert(sailboat_unfairmem_scene_write(NULL, overlong, sizeof(overlong), NULL) == -ENOSPC);
