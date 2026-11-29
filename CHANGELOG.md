@@ -1289,6 +1289,16 @@ MGLRU 压缩触发频率;后台抑制的收益(前台页缓存/IO 带宽保护)�
 载荷为活代码),`config_gate_audit.py` 对该 `.config` 通过(仅已记录的
 DARK_GATES,无本组新增)。
 
+<a id="batch-80"></a>
+
+## Batch 80（HyperOS 原厂 UnfairMemory 场景，v0.82.0，core 77 → 78 组）
+
+`mi_unfairmem` 补齐 `/proc/mi_mem_engine/{scene_tid,sf_pid}`。vermeer `OS4.0.3.0.XNKCNXM` 的 `system_server` 在 `persist.sys.miui.unfairMemory.enable=true` 时确实写入场景 1/2 和退出指令 `0 0 0`；移植前在 5.15.226 上观测到 27 次 `-ENOENT`。原厂 init 已配置 SurfaceFlinger 启动时的 `writepid`、节点权限及 `proc_mi_mem` 标签。保留原厂写端和唯一开关，不新增守护进程、Kconfig 或运行时开关。不接管同一框架经 `vendor.watermark_scale_factor` 控制的全局水位。
+
+lhasa `OS4.0.21.0.XPNCNXM` 的 6.18.21 `unfairmem.ko` 的 ELF 重定位显示场景号、五槽 TID 名单和 `sf_pid` 相互独立。场景 1/2 命中当前线程才将本次分配水位降至原值的 `3/4`、跳过当前 slab shrink 调用；遇首个零停止，SurfaceFlinger 仅在场景写入时进入第五槽，不填补前四槽中的空位。5.15 复用 `android_vh_get_page_wmark` 和 `android_vh_shrink_slab_bypass`，用持引用的 PID 和 RCU 快照防止线程 ID 复用与部分更新。输入验证在发布之前完成，拒绝越界或畸形输入而不修改旧状态；非活动场景不分配快照，内存压力下也能关闭。`scene_tid` 读回可保留上一活动场景的数字名单，但关闭后不再持有名单引用、不产生效果。真机是否命中两个回调需要启动验证内核；此前真机日志仅证明原厂写端。
+
+本地验证覆盖 Python / shell 语法、1761 项单测、`.226` 的 `step_audit`、`implementation_audit` 与 `smoke` 字节级回滚。`tests/unfairmem_policy_test.py` 从 registry 提取实际策略 C 代码，在宿主机带 ASan/UBSan 检查输入、并发场景/SF 更新、PID 复用、回调输出和内存不足时的退出指令。固定 `.226` 基线应用完整 core 后，ARM64 GKI `mm/vmscan.o` 编译通过（Full LTO / CFI、vendor hooks 和 procfs 均开启），对象中确认两个回调、两个写端及 initcall 实现；生成 `.config` 的 `config_gate_audit` 通过。此处未链接或打包整内核，也未启动 K70 验证镜像。
+
 <a id="batch-79"></a>
 
 ## Batch 79（HyperOS 原厂 iorap2 V3，v0.81.0，core 79 → 77 组）
@@ -8397,6 +8407,10 @@ suite 已覆盖的热点路径（fdtable/close_range/pid/slab/hugepage/io_uring/
 每批次落地后在 `module.conf` 递增 `ABK_MODULE_VERSION`。**只有 companion 的批次例外**：只 bump
 `ksu/*/module.prop`（先例 `a50df6e`，Batch 25 同），否则单测里钉的内核版本对不上号。
 已落地批次的完整原文（政策变更说明、落地明细表、调试/试错记录、验证结果、审计基线）在本文件正文按 Batch 倒序排列；本附录里每个已落地批次只保留一行索引。
+
+### Batch 80（v0.82.0，原厂 UnfairMemory，core 77 → 78）→ [CHANGELOG.md](#batch-80) — 复用原厂用户态和 5.15 vendor hooks。
+
+- [x] `mi_unfairmem`（core）— 现有厂商 proc ABI、线程名单、水位与 slab hook。
 
 ### Batch 79（v0.81.0，原厂 iorap2 V3，core 79 → 77）→ [CHANGELOG.md](#batch-79) — 替换独立预取，保留原装启动链。
 

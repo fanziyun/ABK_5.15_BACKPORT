@@ -1405,6 +1405,38 @@ def test_batch9_dynamic_readahead():
               status2 == "already_present", status2)
 
 
+def test_batch80_unfairmem():
+    print("Batch 80 mi_unfairmem")
+    import abk_stable_core as core
+
+    group = next((g for g in core.PATCH_GROUPS if g.key == "mi_unfairmem"), None)
+    check("unfairmem registers one vmscan-only group",
+          group is not None and set(group.files) == {"mm/vmscan.c"})
+    path = "mm/vmscan.c"
+    stock = (core._UNFAIRMEM_HEADERS + "\n};\n" +
+             core._UNFAIRMEM_INIT + "\n#endif\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        ctx = make_ctx(tmp, {path: stock})
+        status, detail = core._mi_unfairmem_apply(ctx)
+        check("unfairmem applies both required anchors", status == "applied", detail)
+        patched = ctx.read(path)
+        check("unfairmem uses only existing config gates",
+              patched.count("#if defined(CONFIG_ANDROID_VENDOR_HOOKS) && "
+                            "defined(CONFIG_PROC_FS)") == 2 and
+              "module_param" not in patched)
+        check("unfairmem registers after the existing kswapd init declaration",
+              patched.index("module_init(kswapd_init)") <
+              patched.index("late_initcall(sailboat_unfairmem_init);"))
+        ctx = make_ctx(tmp, {path: patched})
+        status, detail = core._mi_unfairmem_apply(ctx)
+        check("unfairmem has no second-pass writes",
+              status == "already_present" and not ctx.pending_writes(), detail)
+        ctx = make_ctx(tmp, {path: core._UNFAIRMEM_HEADERS})
+        status, detail = core._mi_unfairmem_apply(ctx)
+        check("unfairmem a missed init anchor does not stage headers",
+              status == "blocked_by_shape" and not ctx.pending_writes(), detail)
+
+
 def test_batch10_zram_async_recompress():
     print("Batch 10-1 zram_async_recompress")
     import abk_stable_core as core
@@ -2976,7 +3008,7 @@ def test_runtime_tunables_module():
     check("both module.conf versions move together",
           len(_versions) == 2 and _versions[0] == _versions[1], _versions)
     check("module.conf carries the released version",
-          _versions == ["0.81.0", "0.81.0"], _versions)
+          _versions == ["0.82.0", "0.82.0"], _versions)
 
     rule = (module_dir / "sepolicy.rule").read_text(encoding="utf-8")
     rule_statements = [line.strip() for line in rule.splitlines()
@@ -6618,6 +6650,7 @@ def main():
     test_batch8_pagealloc_fallback_reuse()
     test_batch8_rcu_nocb_cpu_default_all()
     test_batch9_dynamic_readahead()
+    test_batch80_unfairmem()
     test_batch10_zram_async_recompress()
     test_batch10_sched_smart_policy()
     test_batch10_zram_secondary_comp()
