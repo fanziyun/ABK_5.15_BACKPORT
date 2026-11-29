@@ -36,6 +36,10 @@ CONFIG_GATED_REFERENCES = {
     "mm/vmscan.c": [
         ("CONFIG_SWAP",
          ("page_swap_info(",)),
+        ("CONFIG_ANDROID_VENDOR_HOOKS",
+         ("register_trace_android_vh_get_page_wmark(",
+          "register_trace_android_vh_shrink_slab_bypass(")),
+        ("CONFIG_PROC_FS", ('proc_mkdir("mi_mem_engine"',)),
     ],
 }
 
@@ -122,6 +126,23 @@ REQUIRED_CONTENT = {
         "core_initcall(abk_dra_init);",
         "abk_dra_is_background_task",
         "ABK stable_515_backport: dynamic readahead (Batch 9-1).",
+    ],
+    "core:mi_unfairmem": [
+        'proc_mkdir("mi_mem_engine", NULL)',
+        'proc_create("scene_tid", 0664, root, &sailboat_unfairmem_scene_ops)',
+        'proc_create("sf_pid", 0664, root, &sailboat_unfairmem_sf_ops)',
+        "proc_set_user(scene, KUIDT_INIT(1000), GLOBAL_ROOT_GID);",
+        "late_initcall(sailboat_unfairmem_init);",
+        "register_trace_android_vh_get_page_wmark(sailboat_unfairmem_wmark,",
+        "register_trace_android_vh_shrink_slab_bypass(sailboat_unfairmem_slab,",
+        "find_pid_ns(nr, &init_pid_ns)",
+        "task_pid(current)",
+        "rcu_replace_pointer(sailboat_unfairmem_active, scene,",
+        "call_rcu(&old->rcu, sailboat_unfairmem_free_scene);",
+        "i < ARRAY_SIZE(tids) && tids[i]",
+        "*mark -= (*mark >> 2) + !!(*mark & 3);",
+        "*bypass = true;",
+        "tracepoint_synchronize_unregister();",
     ],
     "core:pid_alloc_hotpath_phase2": [
         "retry_preload:",

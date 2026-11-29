@@ -4625,6 +4625,332 @@ PATCH_GROUPS = PATCH_GROUPS + [
     ),
 ]
 
+_UNFAIRMEM_HEADERS = '#include <trace/hooks/vmscan.h>\n\nstruct scan_control {'
+_UNFAIRMEM_HEADER_NEW = '''#include <trace/hooks/vmscan.h>
+
+#if defined(CONFIG_ANDROID_VENDOR_HOOKS) && defined(CONFIG_PROC_FS)
+#include <linux/pid.h>
+#include <linux/pid_namespace.h>
+#include <linux/proc_fs.h>
+#include <linux/seq_file.h>
+#include <linux/uaccess.h>
+#include <linux/uidgid.h>
+#include <trace/hooks/mm.h>
+#endif
+
+struct scan_control {'''
+_UNFAIRMEM_INIT = 'module_init(kswapd_init)\n\n#ifdef CONFIG_NUMA'
+_UNFAIRMEM_BLOCK = r'''/* sailboat_unfairmem: HyperOS mi_mem_engine proc ABI. */
+#if defined(CONFIG_ANDROID_VENDOR_HOOKS) && defined(CONFIG_PROC_FS)
+#define SAILBOAT_UNFAIRMEM_TIDS 4
+#define SAILBOAT_UNFAIRMEM_SLOTS (SAILBOAT_UNFAIRMEM_TIDS + 1)
+#define SAILBOAT_UNFAIRMEM_INPUT 128
+
+struct sailboat_unfairmem_scene {
+	struct rcu_head rcu;
+	struct pid *pids[SAILBOAT_UNFAIRMEM_SLOTS];
+	unsigned int nr;
+};
+
+static DEFINE_MUTEX(sailboat_unfairmem_lock);
+static struct sailboat_unfairmem_scene __rcu *sailboat_unfairmem_active;
+static int sailboat_unfairmem_mode;
+static pid_t sailboat_unfairmem_tids[SAILBOAT_UNFAIRMEM_SLOTS];
+static pid_t sailboat_unfairmem_sf_tid;
+static struct pid *sailboat_unfairmem_sf;
+
+static struct pid *sailboat_unfairmem_get_pid(pid_t nr)
+{
+	struct pid *pid;
+
+	rcu_read_lock();
+	pid = get_pid(find_pid_ns(nr, &init_pid_ns));
+	rcu_read_unlock();
+	return pid;
+}
+
+static void sailboat_unfairmem_free_scene(struct rcu_head *rcu)
+{
+	struct sailboat_unfairmem_scene *scene;
+	unsigned int i;
+
+	scene = container_of(rcu, struct sailboat_unfairmem_scene, rcu);
+	for (i = 0; i < scene->nr; i++)
+		put_pid(scene->pids[i]);
+	kfree(scene);
+}
+
+static bool sailboat_unfairmem_matches(void)
+{
+	struct sailboat_unfairmem_scene *scene;
+	struct pid *pid;
+	bool match = false;
+	unsigned int i;
+
+	if (!rcu_access_pointer(sailboat_unfairmem_active))
+		return false;
+	pid = task_pid(current);
+	if (!pid)
+		return false;
+
+	rcu_read_lock();
+	scene = rcu_dereference(sailboat_unfairmem_active);
+	if (scene) {
+		for (i = 0; i < scene->nr; i++) {
+			if (pid == scene->pids[i]) {
+				match = true;
+				break;
+			}
+		}
+	}
+	rcu_read_unlock();
+	return match;
+}
+
+static void sailboat_unfairmem_wmark(void *data, unsigned int alloc_flags,
+				     unsigned long *mark)
+{
+	if (sailboat_unfairmem_matches())
+		*mark -= (*mark >> 2) + !!(*mark & 3);
+}
+
+static void sailboat_unfairmem_slab(void *data, gfp_t gfp_mask, int nid,
+				    struct mem_cgroup *memcg, int priority,
+				    bool *bypass)
+{
+	if (sailboat_unfairmem_matches())
+		*bypass = true;
+}
+
+static int sailboat_unfairmem_copy_input(char *buf, const char __user *user,
+					 size_t count)
+{
+	if (count >= SAILBOAT_UNFAIRMEM_INPUT)
+		return -ENOSPC;
+	if (copy_from_user(buf, user, count))
+		return -EFAULT;
+	if (memchr(buf, '\0', count))
+		return -EINVAL;
+	buf[count] = '\0';
+	return 0;
+}
+
+static bool sailboat_unfairmem_active_mode(int mode)
+{
+	return mode == 1 || mode == 2;
+}
+
+static int sailboat_unfairmem_parse_scene(char *buf, int *mode, pid_t *tids)
+{
+	unsigned int nr = 0;
+	char *token;
+
+	while ((token = strsep(&buf, " \t\n\r\v\f"))) {
+		if (!*token)
+			continue;
+		if (nr == 0) {
+			if (kstrtoint(token, 10, mode))
+				return -EINVAL;
+		} else if (nr > SAILBOAT_UNFAIRMEM_TIDS ||
+			   kstrtoint(token, 10, &tids[nr - 1]) ||
+			   tids[nr - 1] < 0) {
+			return -EINVAL;
+		}
+		nr++;
+	}
+	if (!nr || (nr == 1 && sailboat_unfairmem_active_mode(*mode)))
+		return -EINVAL;
+	return 0;
+}
+
+static ssize_t sailboat_unfairmem_scene_write(struct file *file,
+				const char __user *user, size_t count, loff_t *pos)
+{
+	pid_t tids[SAILBOAT_UNFAIRMEM_SLOTS] = {};
+	struct sailboat_unfairmem_scene *old, *scene = NULL;
+	char buf[SAILBOAT_UNFAIRMEM_INPUT];
+	unsigned int i;
+	int ret, mode;
+
+	ret = sailboat_unfairmem_copy_input(buf, user, count);
+	if (ret)
+		return ret;
+	ret = sailboat_unfairmem_parse_scene(buf, &mode, tids);
+	if (ret)
+		return ret;
+	if (sailboat_unfairmem_active_mode(mode)) {
+		scene = kzalloc(sizeof(*scene), GFP_KERNEL);
+		if (!scene)
+			return -ENOMEM;
+	}
+
+	mutex_lock(&sailboat_unfairmem_lock);
+	if (scene) {
+		tids[SAILBOAT_UNFAIRMEM_TIDS] = sailboat_unfairmem_sf_tid;
+		/* Preserve the original zero-terminated slots even for dead TIDs. */
+		for (i = 0; i < ARRAY_SIZE(tids) && tids[i]; i++) {
+			if (i == SAILBOAT_UNFAIRMEM_TIDS)
+				scene->pids[i] = get_pid(sailboat_unfairmem_sf);
+			else
+				scene->pids[i] = sailboat_unfairmem_get_pid(tids[i]);
+		}
+		scene->nr = i;
+		memcpy(sailboat_unfairmem_tids, tids, sizeof(tids));
+	}
+	sailboat_unfairmem_mode = mode;
+	old = rcu_replace_pointer(sailboat_unfairmem_active, scene,
+				  lockdep_is_held(&sailboat_unfairmem_lock));
+	mutex_unlock(&sailboat_unfairmem_lock);
+	if (old)
+		call_rcu(&old->rcu, sailboat_unfairmem_free_scene);
+	return count;
+}
+
+static ssize_t sailboat_unfairmem_sf_write(struct file *file,
+				const char __user *user, size_t count, loff_t *pos)
+{
+	char buf[SAILBOAT_UNFAIRMEM_INPUT];
+	struct pid *old, *pid = NULL;
+	pid_t tid;
+	int ret;
+
+	ret = sailboat_unfairmem_copy_input(buf, user, count);
+	if (ret)
+		return ret;
+	if (kstrtoint(strim(buf), 10, &tid) || tid < 0)
+		return -EINVAL;
+	if (tid)
+		pid = sailboat_unfairmem_get_pid(tid);
+
+	mutex_lock(&sailboat_unfairmem_lock);
+	old = sailboat_unfairmem_sf;
+	sailboat_unfairmem_sf = pid;
+	sailboat_unfairmem_sf_tid = tid;
+	mutex_unlock(&sailboat_unfairmem_lock);
+	put_pid(old);
+	return count;
+}
+
+static int sailboat_unfairmem_scene_show(struct seq_file *m, void *v)
+{
+	pid_t tids[SAILBOAT_UNFAIRMEM_SLOTS];
+	unsigned int i;
+	int mode;
+
+	mutex_lock(&sailboat_unfairmem_lock);
+	mode = sailboat_unfairmem_mode;
+	memcpy(tids, sailboat_unfairmem_tids, sizeof(tids));
+	mutex_unlock(&sailboat_unfairmem_lock);
+
+	seq_printf(m, "BOOST_SCENE: %d\n", mode);
+	seq_printf(m, "%lu PID Array:\n", ARRAY_SIZE(tids));
+	for (i = 0; i < ARRAY_SIZE(tids) && tids[i]; i++)
+		seq_printf(m, "%d ", tids[i]);
+	seq_putc(m, '\n');
+	return 0;
+}
+
+static int sailboat_unfairmem_sf_show(struct seq_file *m, void *v)
+{
+	pid_t tid;
+
+	mutex_lock(&sailboat_unfairmem_lock);
+	tid = sailboat_unfairmem_sf_tid;
+	mutex_unlock(&sailboat_unfairmem_lock);
+
+	seq_printf(m, "surfaceflinger PID :\n%d \n", tid);
+	return 0;
+}
+
+static int sailboat_unfairmem_scene_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, sailboat_unfairmem_scene_show, NULL);
+}
+
+static int sailboat_unfairmem_sf_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, sailboat_unfairmem_sf_show, NULL);
+}
+
+static const struct proc_ops sailboat_unfairmem_scene_ops = {
+	.proc_open = sailboat_unfairmem_scene_open,
+	.proc_read = seq_read,
+	.proc_write = sailboat_unfairmem_scene_write,
+	.proc_lseek = seq_lseek,
+	.proc_release = single_release,
+};
+
+static const struct proc_ops sailboat_unfairmem_sf_ops = {
+	.proc_open = sailboat_unfairmem_sf_open,
+	.proc_read = seq_read,
+	.proc_write = sailboat_unfairmem_sf_write,
+	.proc_lseek = seq_lseek,
+	.proc_release = single_release,
+};
+
+static int __init sailboat_unfairmem_init(void)
+{
+	struct proc_dir_entry *root, *scene;
+	int ret;
+
+	root = proc_mkdir("mi_mem_engine", NULL);
+	if (!root)
+		return -ENODEV;
+
+	ret = register_trace_android_vh_get_page_wmark(sailboat_unfairmem_wmark,
+						      NULL);
+	if (ret)
+		goto remove_proc;
+	ret = register_trace_android_vh_shrink_slab_bypass(sailboat_unfairmem_slab,
+							  NULL);
+	if (ret)
+		goto unregister_wmark;
+
+	ret = -ENOMEM;
+	scene = proc_create("scene_tid", 0664, root, &sailboat_unfairmem_scene_ops);
+	if (!scene)
+		goto unregister_slab;
+	proc_set_user(scene, KUIDT_INIT(1000), GLOBAL_ROOT_GID);
+	if (!proc_create("sf_pid", 0664, root, &sailboat_unfairmem_sf_ops))
+		goto unregister_slab;
+	return 0;
+
+unregister_slab:
+	unregister_trace_android_vh_shrink_slab_bypass(sailboat_unfairmem_slab, NULL);
+unregister_wmark:
+	unregister_trace_android_vh_get_page_wmark(sailboat_unfairmem_wmark, NULL);
+	tracepoint_synchronize_unregister();
+remove_proc:
+	proc_remove(root);
+	return ret;
+}
+late_initcall(sailboat_unfairmem_init);
+#endif'''
+_UNFAIRMEM_INIT_NEW = 'module_init(kswapd_init)\n\n' + _UNFAIRMEM_BLOCK + '\n\n#ifdef CONFIG_NUMA'
+
+
+def _mi_unfairmem_apply(ctx):
+    steps = [
+        ('mm/vmscan.c', _UNFAIRMEM_HEADERS, _UNFAIRMEM_HEADER_NEW, T),
+        ('mm/vmscan.c', _UNFAIRMEM_INIT, _UNFAIRMEM_INIT_NEW, T),
+    ]
+    status, _results, detail = apply_steps(ctx, steps)
+    if status is None:
+        return 'blocked_by_shape', detail
+    return status, detail
+
+
+PATCH_GROUPS = PATCH_GROUPS + [
+    PatchGroup(
+        'mi_unfairmem',
+        'HyperOS UnfairMemory scene TID policy on the 5.15 allocator and slab vendor hooks',
+        ['Xiaomi lhasa OS4.0.21.0.XPNCNXM unfairmem.ko (6.18.21)',
+         'HyperOS vermeer OS4.0.3.0.XNKCNXM system_server and init proc ABI'],
+        ['mm/vmscan.c'],
+        _mi_unfairmem_apply,
+    ),
+]
+
 import batch10_core_zram_async as _b10_zram  # noqa: E402
 
 

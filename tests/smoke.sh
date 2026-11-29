@@ -526,6 +526,11 @@ grep -q "if (unlikely(sc->proactive && signal_pending(current)))" \
   || fail "the MGLRU scan does not abort for a pending signal"
 grep -q "return -ERESTARTSYS;" "$KERNEL_ROOT/common/mm/memcontrol.c" \
   || fail "memory.reclaim still turns the freezer's signal into -EINTR"
+grep -Fq 'sailboat_unfairmem: HyperOS mi_mem_engine proc ABI' \
+  "$KERNEL_ROOT/common/mm/vmscan.c" || fail "the UnfairMemory graft is missing"
+grep -Fq 'late_initcall(sailboat_unfairmem_init);' \
+  "$KERNEL_ROOT/common/mm/vmscan.c" || fail "the UnfairMemory proc ABI has no initcall"
+
 # The lru_add filter and its consumer's NULL tolerance are one change: the
 # filter without the guard dereferences a vacated pagevec slot.
 grep -q "if (page_ref_freeze(page, 1)) {" "$KERNEL_ROOT/common/mm/swap.c" \
