@@ -195,11 +195,7 @@ cfr.cgroup_root
 cfr.frozen_only
 cfr.freezer_root
 cfr.cached_only
-iorap.watch
-iorap.min_uid
-iorap.record_cool_min
-iorap.kick_cool_sec
-iorap.global_gap_sec
+iorap.native.enable
 kcompressd.monitor_interval_sec
 kcompressd.swapcached_warn_mb
 kcompressd.depth_warn
@@ -317,7 +313,6 @@ abk_supervisor_name() {
     cfr) _sn_long=Sailboat_cfr_supervisor; _sn_comm=Sail_cfr ;;
     psi) _sn_long=Sailboat_psi_supervisor; _sn_comm=Sail_psi ;;
     lru_gen) _sn_long=Sailboat_lrugen_supervisor; _sn_comm=Sail_lrugen ;;
-    iorap-watch) _sn_long=Sailboat_iorap_supervisor; _sn_comm=Sail_iorap ;;
     *) return 1 ;;
   esac
   if [ "${2:-long}" = "comm" ]; then

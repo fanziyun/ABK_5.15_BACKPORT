@@ -247,11 +247,7 @@ keys are reported in logcat (`ABK-Tunables`) and ignored.
 | `cfr.freeze` | `0` | quiesce a group during its sweep (undone in the same sweep) |
 | `cfr.quota_mb` | *(empty)* | cap the reclaimed bytes per group |
 | `cfr.group` | *(empty)* | group names to sweep; empty = every `uid_*` group (this ROM names its groups: `cfr.group=freeze-app game`) |
-| `iorap.watch` | `1` | **the iorapd replacement (Stage 2b)**: a `/proc` watcher that drives the kernel's launch record/prefetch knobs as apps spawn. Economics: a uid is **recorded once per generation**, **kicked on every other launch** — a kick-only launch never touches the record table, which is what lets a hot app's records survive the apps launched in between (recording on every launch churned the table and killed every kick but the most recent app's — measured). Requires the v0.54+ kernel (`/sys/module/filemap/parameters/abk_lp_enable`); on an older kernel the watcher logs and exits |
-| `iorap.min_uid` | `10000` | app-UID floor; system/systemui spawns (1000-9999) are never triggered |
-| `iorap.record_cool_min` | `360` | minutes between record generations of one uid (matches how often an app's on-disk files actually change) |
-| `iorap.kick_cool_sec` | `60` | seconds between kicks of the same uid; a spawn burst of one app counts once |
-| `iorap.global_gap_sec` | `2` | seconds between any two triggers; a launcher fan-out triggers one at a time, the rest are picked up on their next spawn |
+| `iorap.native.enable` | `0` | enable the stock HyperOS `iorapd` on vermeer after the native V3 character device and ROM label are verified |
 | `report.logcat` | `1` | `0` silences the logcat mirror |
 
 **Measure before you enable the opt-in knobs.** `thp` and `swappiness` change
@@ -391,27 +387,18 @@ mislabel a whole run. The protocol, and what decides the shipped default, is
   `u:r:ksu:s0` writer), so the file is the source of truth. `report.logcat=0`
   silences only the logcat mirror.
 
-The long-running parts are five supervisors started by `service.sh`
-(`--supervise-zram`, `--supervise-cfr`, `--supervise-psi`, `--supervise-lru-gen`,
-`--supervise-iorap`), each recording its own pid under `state/` and each named in
-`action.sh status`. The PSI one is not started at all when `psi.cgroup=keep`
--- one decision, no idle loop -- and it stops itself after its first pass if every
-write was refused, because re-walking hundreds of nodes every five minutes to be
-told `EACCES` again is a supervisor that has become the cost it was meant to
-remove. The other three are opt-in and spawn nothing unless their key asks for
-them (`cfr.enable`, `lru_gen.enable`, and the kernel's own `abk_lp_enable` node
-plus `iorap.watch`); `lru_gen` and `iorap` also do not start on a kernel that
-does not carry their graft, so "not running" there is the intended state.
+The four supervisors are zram, cfr, psi and lru_gen. Native iorap2 has no watcher: the stock framework starts collection and the stock daemon initiates preread.
+
+Set `iorap.native.enable=1` only with a tested matching driver. The companion uses the existing `PrereadEnable` init rule and never modifies the ROM package. The framework reads the property during initialization, so verify on the following boot as well. To roll back, set the key to `0` and run `action.sh iorap-policy` before disabling the companion or switching kernels. The uninstall hook restores an original `false` recorded by this module; ordinary KernelSU ZIP upgrades copy that rollback record into the staged module. Existing `true` settings are not taken over.
 
 **Process names.** `ps` names a process after its `argv[0]`, so `service.sh` is not
 a useful answer to "what is this `sh` doing". Each spawn therefore creates
 `run/<long name> -> /system/bin/sh` once (idempotently) and starts
 `service.sh <arg>` through it: `ps -o NAME` then reads
 `Sailboat_zram_supervisor`, `Sailboat_cfr_supervisor`,
-`Sailboat_psi_supervisor`, `Sailboat_lrugen_supervisor` and
-`Sailboat_iorap_supervisor`. The same process overwrites `/proc/self/comm` with a
-short alias (`Sail_zram`, `Sail_cfr`, `Sail_psi`, `Sail_lrugen`,
-`Sail_iorap`) because comm is a 15-byte field and cannot hold the long name.
+`Sailboat_psi_supervisor`, and `Sailboat_lrugen_supervisor`. The same process overwrites `/proc/self/comm` with a
+short alias (`Sail_zram`, `Sail_cfr`, `Sail_psi`, `Sail_lrugen`) because comm is a
+15-byte field and cannot hold the long name.
 `$0`, `$@`, the pid files and `pkill -9 -f "service.sh <arg>"` are unaffected --
 the cmdline still carries `service.sh <arg>` -- and a link that cannot be created
 falls back to the old `setsid sh service.sh <arg>` with a WARN. The module's own

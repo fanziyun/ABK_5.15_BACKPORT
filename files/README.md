@@ -1,7 +1,14 @@
 File payloads overlaid into the kernel tree by `scripts/stable_backport.sh`.
 
-Most of this module is a Python graft registry (no file payloads). Two whole
-files are overlaid because neither shape can be expressed as an anchor:
+Most of this module is a Python graft registry (no file payloads). Whole files
+are overlaid when a new translation unit or a full revert requires it:
+
+- `drivers/misc/iorap2.c` and `iorap2_v3.h` — the opt-in native HyperOS V3
+  collector and its wire ABI. `scripts/abk_iorap2_overlay.py` installs both
+  files and updates `drivers/misc/Kconfig`, `drivers/misc/Makefile`, and the
+  in-tree defconfig. `ABK_515_IORAP2=m` builds a matching-kernel test module;
+  `ABK_515_IORAP2=y` builds it in. The rollback sentinel deletes the two new
+  files and restores the existing files.
 
 - `drivers/input/moon_kmsg.c` — the power-key kernel-log dump handler.  It is a
   new driver file (`abk_stable_backport_overlay_moon_kmsg()`), so the function

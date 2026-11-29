@@ -2,7 +2,7 @@
 
 ABK external `module_set` that grafts upstream kernel features / optimizations /
 structural refactors onto the **`android13-5.15-lts` rolling branch** (its matrix
-row is keyed to the fetched tree's Makefile `SUBLEVEL`, currently .225 — see
+row is keyed to the fetched tree's Makefile `SUBLEVEL`, currently .226 — see
 "Lts-only maintenance" below for what a roll means). Batch 44 dropped the
 `5.15.167 / .178 / .194` release baselines. **This is not a kernel
 source tree** — it is a Python registry that rewrites one.
@@ -11,8 +11,8 @@ source tree** — it is a Python registry that rewrites one.
 
 The Python registry **is** the patch set. There are **no `.patch` payloads** and
 `patches/` is empty: add a `PatchGroup` record to the correct child script instead.
-The exception to "no payload files" is `files/`, which now carries two whole
-files (the of/address.c revert and the new moon_kmsg.c driver) — see
+The exception to "no payload files" is `files/` (whole-file reverts and
+new drivers) — see
 "File payloads" below. Every other edit is a group of ordered
 `replace_once(ctx, old, new, required)` steps in `scripts/abk_stable_core.py`
 (fs/mm/cgroup), `scripts/abk_stable_perf.py` (sched/net/locking/block), or
@@ -89,10 +89,9 @@ paths under the tree.
 ## Verification (exact order)
 
 A reference tree is required for the tree-level audits. Fetch one without cloning
-history: `bash tests/fetch_sublevel_tree.sh <branch> <outdir>` (gitiles-encoded,
-only the ~78 files the groups touch). Real branches per baseline are in
-`tests/fetch_sublevel_tree.sh` and `docs/porting_policy.md`. `tools/fetch_all_trees.sh`
-brings down all four into `build/abk-trees/<sublevel>`,
+history: `bash tests/fetch_sublevel_tree.sh <branch-or-commit> <outdir>` (gitiles-encoded,
+only the files the groups touch). `tools/fetch_all_trees.sh` fetches the pinned
+reference revision in `tests/sublevel_matrix.py` into `build/abk-trees/<sublevel>`,
 which is where the reference trees this repository audits against live --
 **`tmp/r167`/`tmp/r216` and friends are report directories, not trees**, and every
 one of the three tree audits fails on them with
@@ -403,7 +402,7 @@ implementation) and `ksu/` (the KernelSU module source). `patches/` stays empty.
 
 ### File payloads (the exception)
 
-`files/` carries whole files no anchor step can express. There are two:
+`files/` carries whole files no anchor step can express.
 
 `files/drivers/input/moon_kmsg.c` is a **new** driver file (power-key kernel-log
 dump). `scripts/stable_backport.sh`'s
@@ -424,6 +423,11 @@ the Qualcomm SM8550 PCIe WLAN endpoint's 2 MB BAR0 unplaceable (dead `wlan0`).
 The rationale, the marker gate, and the `.abk-orig` snapshot/rollback convention
 are documented in `files/README.md`. Any further payload file needs the same
 justification — a shape an anchor can express belongs in a `PatchGroup`, not here.
+
+`files/drivers/misc/iorap2.c` and `iorap2_v3.h` provide the opt-in native
+HyperOS V3 driver. `ABK_515_IORAP2=m` is for a matching-kernel module test;
+`ABK_515_IORAP2=y` builds the same source in. The overlay and rollback must
+keep both sources, Kconfig, Kbuild and defconfig in sync.
 
 What the repo **publishes** is only what the module needs: the registry
 (`scripts/`), its tests (`tests/`), the docs, `setup.sh`, `module.conf`, `public.md`

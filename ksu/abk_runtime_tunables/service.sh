@@ -4,14 +4,13 @@ set -u
 MODDIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
 . "$MODDIR/common.sh"
 . "$MODDIR/zram-policy.sh"
-. "$MODDIR/iorap-watch.sh"
+. "$MODDIR/iorap-native.sh"
 
 case "${1:-}" in
   --supervise-zram) abk_set_comm "$(abk_supervisor_name zram comm)"; abk_zram_supervisor_main; exit 0 ;;
   --supervise-cfr) abk_set_comm "$(abk_supervisor_name cfr comm)"; abk_cfr_supervisor_main; exit 0 ;;
   --supervise-psi) abk_set_comm "$(abk_supervisor_name psi comm)"; abk_psi_supervisor_main; exit 0 ;;
   --supervise-lru-gen) abk_set_comm "$(abk_supervisor_name lru_gen comm)"; abk_lru_gen_supervisor_main; exit 0 ;;
-  --supervise-iorap) abk_set_comm "$(abk_supervisor_name iorap-watch comm)"; abk_iorap_main; exit 0 ;;
 esac
 
 mkdir -p "$ABK_STATE_DIR" "$ABK_RUN_DIR" 2>/dev/null || true
@@ -69,6 +68,7 @@ abk_spawn() {
 
 abk_log "service: kernel $(uname -r 2>/dev/null)"
 abk_cfg_lint
+abk_iorap2_apply || abk_warn "iorap2: native policy not applied"
 
 abk_zram_wait_ready
 if abk_zram_ensure; then
@@ -98,12 +98,6 @@ fi
 if [ "$(abk_cfg lru_gen.enable 0)" = "1" ] \
   && [ -e "$ABK_SYS_ROOT/kernel/mm/lru_gen/enabled" ]; then
   abk_spawn --supervise-lru-gen lru_gen
-fi
-
-# Gated on the knob, not a version: without bg_launch_prefetch the watcher exits.
-if [ -e /sys/module/filemap/parameters/abk_lp_enable ] \
-  && [ "$(abk_cfg iorap.watch 1)" = "1" ]; then
-  abk_spawn --supervise-iorap iorap-watch
 fi
 
 abk_log "service: done"

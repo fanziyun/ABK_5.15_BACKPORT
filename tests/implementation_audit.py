@@ -756,46 +756,6 @@ REQUIRED_CONTENT = {
          "if (lru_gen_in_fault())\n"
          "\t\t\tmod_lruvec_state(lruvec, WORKINGSET_ACTIVATE_BASE + type, delta);"],
     ],
-    "core:bg_readahead_tune": [
-        "sailboat_bg_readahead_tune",
-        ["mm/filemap.c", "register_trace_android_vh_should_fault_around("],
-        ["mm/filemap.c", "register_trace_android_vh_do_async_mmap_readahead("],
-        ["mm/filemap.c", "register_trace_android_vh_ra_tuning_max_page("],
-        ["mm/filemap.c", "register_trace_android_vh_tune_mmap_readaround("],
-        ["mm/filemap.c", 'task_css(current, cpuset_cgrp_id)'],
-        ["mm/filemap.c", '"background"'],
-        ["mm/filemap.c", "current->nvcsw <= (unsigned long)READ_ONCE(abk_bg_ra_nvcsw_min)"],
-        ["mm/filemap.c", "module_param(abk_bg_ra_suppress, int, 0644);"],
-        ["mm/filemap.c", "module_param(abk_bg_ra_nvcsw_min, int, 0644);"],
-        ["mm/filemap.c", "*should_around = false;"],
-        ["mm/filemap.c", "*skip = true;"],
-        ["mm/filemap.c", "ractl->ra->ra_pages >> 1"],
-        ["mm/filemap.c", "*start = max_t(long, 0, pgoff - ra_pages / 4);"],
-    ],
-    "core:bg_launch_prefetch": [
-        "sailboat_bg_launch_prefetch",
-        ["mm/filemap.c", "register_trace_android_vh_filemap_read("],
-        ["mm/filemap.c", "register_trace_android_vh_filemap_map_pages("],
-        ["mm/filemap.c", "register_trace_android_vh_should_fault_around("],
-        ["mm/filemap.c", "r->mtime_sec == host->i_mtime.tv_sec"],
-        ["mm/filemap.c", "f->f_mapping->host->i_ino != ino"],
-        ["mm/filemap.c",
-         "current->nvcsw >= (unsigned long)READ_ONCE(abk_lp_young_max)"],
-        ["mm/filemap.c", "page_cache_sync_readahead("],
-        ["mm/filemap.c", "filp_open(path, O_RDONLY | O_LARGEFILE, 0)"],
-        ["mm/filemap.c", "queue_work(system_long_wq, &abk_lp_kick)"],
-        ["mm/filemap.c", "d_path(&file->f_path, rec->path, ABK_LP_PATH)"],
-        ["mm/filemap.c", "module_param(abk_lp_young_max, int, 0644);"],
-        ["mm/filemap.c", "module_param(abk_lp_replay_kb, int, 0644);"],
-        ["mm/filemap.c", "module_param(abk_lp_fault_replay, int, 0644);"],
-        ["mm/filemap.c", "if (!READ_ONCE(abk_lp_fault_replay))"],
-        ["mm/filemap.c",
-         "module_param_call(abk_lp_record_uid, abk_lp_record_uid_set, "
-         "&param_get_int,"],
-        ["mm/filemap.c",
-         "module_param_call(abk_lp_prefetch_uid, abk_lp_prefetch_uid_set, "
-         "&param_get_int,"],
-    ],
 }
 
 

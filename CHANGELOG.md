@@ -1289,6 +1289,29 @@ MGLRU 压缩触发频率;后台抑制的收益(前台页缓存/IO 带宽保护)�
 载荷为活代码),`config_gate_audit.py` 对该 `.config` 通过(仅已记录的
 DARK_GATES,无本组新增)。
 
+<a id="batch-79"></a>
+
+## Batch 79（HyperOS 原厂 iorap2 V3，v0.81.0，core 79 → 77 组）
+
+驱动从 `/dev/iorap_dev` 接收框架的采集、结束和失效命令；`/proc/iorap_node/collect` 提供 V3 版本。驱动产出顺序位图或按时间排列的页范围，原装 `iorapd` 取回记录并自行发起预读。内核不打开请求用户给出的路径，不接管预读。`ABK_515_IORAP2=m` 用于匹配内核的独立模块验证；`=y` 以内建形式交付，默认不启用。两者复用 `.226` 已导出的 filemap vendor hooks，不改内核结构布局。
+
+移除独立 `bg_launch_prefetch`、不参与原厂 V3 事务的独立 `bg_readahead_tune` 以及 companion 的 `/proc` watcher。`iorap.native.enable=1` 在匹配设备上按原厂 SELinux 标签和 V3 节点确认就绪后设置 `persist.sys.stability.PrereadEnable`；不改 ROM 文件，也不改无证据表明被此版 daemon 读取的 AOSP `device_config` 键。切回旧内核需先恢复该属性，再更换内核。
+
+V3 字段偏移、`m` / `y` 源码注入幂等及 `.226` 配置审计通过。`5.15.226-Sailboat-2026112901` 的签名模块在 Enforcing 下正常加载。真机用合成文件分别验证顺序位图与 real-timing 区间，并确认 `CLEAR` 后查询不到旧记录。原装 daemon 的 UID 为 1000、GID 为 0，节点须由 UID 1000 所有；仅将节点分给 GID 1000 会报 `EACCES`。节点 `system:root 0600` 后原装 daemon 选择 `LbReadaheadV3` 并注册 Binder，未改 SELinux 策略。一次性开机模块使驱动约在开机第 5 秒就绪。原装框架处理桌面启动时，daemon 在多例中以 V3 执行顺序预读；定向采集累计 17 条成功日志，驱动计数 `starts/records/served` 从 `25/15/2` 到 `56/25/20`。计数与 `fadvise` 日志不等于物理读盘量或端到端提速。原厂在无活跃采集会话时接受 STOP 为成功空操作；内建版遵循同一返回语义。内建产物 `5.15.226-Sailboat-2026112902` 已完成 CNB 构建：最终配置 `CONFIG_SAILBOAT_IORAP2=y`，ARM64 `Image` 含驱动实现，包内无独立 `iorap2.ko`，配置门禁通过。该内建版已在 Enforcing 的 vermeer 真机启动：最终内核配置为 `=y`、`/proc/modules` 无 `iorap2`，V3 两种合成记录与失效测试通过。伴生模块从 v0.24 升到 v0.25 后保留其余配置，启用 `iorap.native.enable=1` 并再次重启；节点自动以 `system:root 0600` 就绪，原装 `iorapd` 运行并注册 Binder，无需手动 `insmod` 或修权限。未改 ROM 文件或 KernelSU LKM。
+
+内建版真机闭环：重启后原装 `iorapd` 自动就绪。桌面冷启动实际应用时，`IorapForwardingService` 发起预读，daemon 以 V3 顺序模式报告成功（128 个文件、28 MB、26 ms），随后 ActivityManager 创建应用进程。驱动 `served` 从 2 增至 3；同一应用仅回到前台时未触发预读。28 MB 是预读请求范围，26 ms 是预读阶段耗时，不是物理读盘量或应用启动提速。
+
+<a id="batch-78"></a>
+
+## Batch 78（5.15.226 参考树重证，v0.80.0，无新增组）
+
+参考树固定到 `android13-5.15-lts` 的 `52f96c99c39e88251405a7b996c5a3a91c9b30a9`，Makefile `SUBLEVEL = 226`。矩阵仍只有一行；参考树脚本可按完整提交哈希取树，避免滚动分支在取文件期间换头。
+
+- `pagealloc_cpuset_bailout`：上游把检查移入 `update_nodemasks_hier()`，在发布实际生效的 nodemask 前检查。识别新位置，保留其余锚点校验，不再对原始请求掩码重复检查。
+- `release_sock_cond_resched`：上游仍按每 16 个 skb 调用 `cond_resched()`，但采用 `do … while (skb)`；识别该函数内的原生形状，保留原文。
+
+实测首遍 core 70 applied / 9 already_present，perf 16 / 8，display 1 / 0；第二遍 104 组均为 `already_present`。Python / shell 语法、1748 项单测、`step_audit`、`implementation_audit`、`smoke`（含字节级回滚）通过。本批只更新审计基线与形状识别，不新增内核载荷；未做内核编译、配置产物审计或真机验证。
+
 <a id="batch-77"></a>
 
 ## Batch 77(EEVDF 选择结果非空兜底,v0.79.0,无新增组)
@@ -8374,6 +8397,10 @@ suite 已覆盖的热点路径（fdtable/close_range/pid/slab/hugepage/io_uring/
 每批次落地后在 `module.conf` 递增 `ABK_MODULE_VERSION`。**只有 companion 的批次例外**：只 bump
 `ksu/*/module.prop`（先例 `a50df6e`，Batch 25 同），否则单测里钉的内核版本对不上号。
 已落地批次的完整原文（政策变更说明、落地明细表、调试/试错记录、验证结果、审计基线）在本文件正文按 Batch 倒序排列；本附录里每个已落地批次只保留一行索引。
+
+### Batch 79（v0.81.0，原厂 iorap2 V3，core 79 → 77）→ [CHANGELOG.md](#batch-79) — 替换独立预取，保留原装启动链。
+
+### Batch 78（v0.80.0，5.15.226 参考树重证，无新增组）→ [CHANGELOG.md](#batch-78) — 固定 .226 参考提交，识别原生 cpuset 检查和网络 backlog 让步形状。
 
 ### Batch 77(v0.79.0:EEVDF 选择结果非空兜底;无新增组;已落地,单测 1748 项与 step_audit/implementation_audit/smoke 全绿;真机与全量编译未验证) → 详见 [CHANGELOG.md](#batch-77) — 主题「选择器返回 NULL 时不再把空指针交给 `group_cfs_rq()`」。`pick_next_entity()` 的 EEVDF 分支先取结果,为空回落仍在 rq 的 `curr`,再退 `__pick_first_entity()`;旧版 Batch 28 已应用的树只重写分支,干净树整块替换,第二遍幂等。这是 5.15 调用点契约修复,不证明选择器账目失衡的根因已找到。
 

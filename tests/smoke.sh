@@ -164,6 +164,10 @@ trap 'rm -rf "$WORK"' EXIT
 KERNEL_ROOT="$WORK/root"
 mkdir -p "$KERNEL_ROOT/common" "$KERNEL_ROOT/build/kernel"
 
+case "${ABK_515_IORAP2:-n}" in
+  m|y) SMOKE_FILES+=(drivers/misc/Kconfig drivers/misc/Makefile) ;;
+esac
+
 for rel in "${SMOKE_FILES[@]}"; do
   mkdir -p "$KERNEL_ROOT/common/$(dirname "$rel")"
   cp "$SOURCE_TREE/$rel" "$KERNEL_ROOT/common/$rel"
@@ -958,5 +962,19 @@ if git -C "$SOURCE_TREE" rev-parse >/dev/null 2>&1 \
         "$KERNEL_ROOT/common/drivers/input/Makefile" >/dev/null 2>&1; then
   echo "rollback verified byte-identical for drivers/input/Makefile"
 fi
+
+case "${ABK_515_IORAP2:-n}" in
+  m|y)
+    for rel in drivers/misc/iorap2.c drivers/misc/iorap2_v3.h; do
+      if [ -e "$KERNEL_ROOT/common/$rel" ]; then
+        printf 'rollback left module-created %s\n' "$rel" >&2
+        exit 1
+      fi
+    done
+    for rel in drivers/misc/Kconfig drivers/misc/Makefile; do
+      cmp "$SOURCE_TREE/$rel" "$KERNEL_ROOT/common/$rel"
+    done
+    ;;
+esac
 
 echo "SMOKE OK"

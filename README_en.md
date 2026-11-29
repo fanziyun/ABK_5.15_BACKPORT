@@ -51,14 +51,14 @@
 
 | child id | content | groups |
 |---|---|---:|
-| `stable_backport_core` | memory / reclaim / zram / fs-mm hot paths | 78 |
+| `stable_backport_core` | memory / reclaim / zram / fs-mm hot paths | 77 |
 | `stable_perf_backport` | scheduler / PSI / block / DVFS policy | 24 |
 | `stable_display_fix` | the drm black-screen fix | 1 |
 
-**104 graft groups** in total (core 79 / perf 24 / display 1); one injection string covers `android13-5.15-lts`.
+**102 graft groups** in total (core 77 / perf 24 / display 1); one injection string covers `android13-5.15-lts`.
 
-Supported baseline: **`android13-5.15-lts`** (rolling branch; the matrix row is
-keyed to the tree's current Makefile `SUBLEVEL`, 225 as of 2026-11). Batch 44
+Supported baseline: **`android13-5.15-lts`** (rolling branch, verified Makefile
+`SUBLEVEL`: 226). Batch 44
 dropped the `5.15.167` / `.178` / `.194` release baselines. This registry never
 version-gated anything -- it gates on text anchors only -- so the discard does
 not change any group's shape.
@@ -104,11 +104,7 @@ Knobs:
 - `/sys/module/cpufreq_schedutil/parameters/abk_sf_*` / `abk_sc_*` — smart-freq
   floor and cap
 - `/sys/module/readahead/parameters/dynamic_readahead` — dynamic readahead
-- `/sys/module/filemap/parameters/abk_bg_ra_*` — background readahead
-  suppression switch and young-task threshold
-- `/sys/module/filemap/parameters/abk_lp_*` — launch page-cache record/replay
-  (write a UID to `abk_lp_record_uid` to open a record window, to
-  `abk_lp_prefetch_uid` to kick a pre-launch prefetch)
+- `/proc/iorap_node/collect` — stock V3 handshake and counters (`ABK_515_IORAP2=y` builds in, `m` is for matching-kernel module tests)
 - `zram.abk_comp_algo` / `zram.abk_lock_algo` / `zram.abk_recomp_algo` — the
   compressor lock
 - `vm.kcompressd` — the offload thread's soft limit

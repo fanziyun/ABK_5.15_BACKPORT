@@ -27,9 +27,13 @@ if [ "${#backups[@]}" -eq 0 ]; then
   exit 0
 fi
 
+IORAP2_NEW_FILE_SENTINEL="sailboat_iorap2: new file created by the module; delete on rollback"
+
 for backup in "${backups[@]}"; do
   original="${backup%.abk-orig}"
-  if [ "$(head -n 1 "$backup")" = "$NEW_FILE_SENTINEL" ]; then
+  sentinel="$(head -n 1 "$backup")"
+  sentinel=${sentinel%$'\r'}
+  if [ "$sentinel" = "$NEW_FILE_SENTINEL" ] || [ "$sentinel" = "$IORAP2_NEW_FILE_SENTINEL" ]; then
     case "$mode" in
       --list)
         printf 'would delete %s (module-created file)\n' "$original"

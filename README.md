@@ -48,13 +48,13 @@
 
 | child id | 内容 | 组数 |
 |---|---|---:|
-| `stable_backport_core` | 内存 / 回收 / zram / fs-mm 热点路径 | 78 |
+| `stable_backport_core` | 内存 / 回收 / zram / fs-mm 热点路径 | 77 |
 | `stable_perf_backport` | 调度 / PSI / 块设备 / 调频策略 | 24 |
 | `stable_display_fix` | drm 黑屏修复 | 1 |
 
-共 **104 个移植组**（core 79 / perf 24 / display 1），同一串注入在 `android13-5.15-lts` 上使用。
+共 **102 个移植组**（core 77 / perf 24 / display 1），同一串注入在 `android13-5.15-lts` 上使用。
 
-支持基线：**`android13-5.15-lts`（滚动分支，矩阵键为当前 Makefile `SUBLEVEL`，2026-11 为 225）**。
+支持基线：**`android13-5.15-lts`（当前验证的 Makefile `SUBLEVEL` 为 226）**。
 Batch 44 起不再支持 `5.15.167 / .178 / .194` 三个发布基线 —— 本仓库从来只按锚点门控，
 不按版本号门控，因此撤档不改变任何组的形态。
 
@@ -95,9 +95,7 @@ set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_display_fix;after_p
 - `/sys/module/page_alloc/parameters/abk_gfp_fastfail*` —— 高阶分配快速失败
 - `/sys/module/cpufreq_schedutil/parameters/abk_sf_*` / `abk_sc_*` —— 智能调频下限与上限
 - `/sys/module/readahead/parameters/dynamic_readahead` —— 动态预读
-- `/sys/module/filemap/parameters/abk_bg_ra_*` —— 后台预读抑制开关与年轻任务阈值
-- `/sys/module/filemap/parameters/abk_lp_*` —— 启动页缓存记录/回放（写 UID 到
-  `abk_lp_record_uid` 开采集窗口，写 UID 到 `abk_lp_prefetch_uid` 触发预启动预取）
+- `/proc/iorap_node/collect` —— 原厂 V3 版本和计数（显式以 `ABK_515_IORAP2=y` 内建，`m` 仅供匹配内核的测试模块）
 - `zram.abk_comp_algo` / `zram.abk_lock_algo` / `zram.abk_recomp_algo` —— 算法锁
 - `vm.kcompressd` —— 卸载线程软上限
 
