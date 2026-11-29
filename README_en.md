@@ -57,8 +57,8 @@
 
 **104 graft groups** in total (core 79 / perf 24 / display 1); one injection string covers `android13-5.15-lts`.
 
-Supported baseline: **`android13-5.15-lts`** (rolling branch; the matrix row is
-keyed to the tree's current Makefile `SUBLEVEL`, 225 as of 2026-11). Batch 44
+Supported baseline: **`android13-5.15-lts`** (rolling branch, verified Makefile
+`SUBLEVEL`: 226). Batch 44
 dropped the `5.15.167` / `.178` / `.194` release baselines. This registry never
 version-gated anything -- it gates on text anchors only -- so the discard does
 not change any group's shape.

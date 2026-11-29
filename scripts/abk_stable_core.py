@@ -657,6 +657,23 @@ def _thisnode_thp_apply(ctx):
 
 
 def _cpuset_bailout_apply(ctx):
+    try:
+        cpuset = ctx.read("kernel/cgroup/cpuset.c")
+    except FileNotFoundError:
+        cpuset = ""
+    effective_guard = ("\t\trcu_read_unlock();\n\n"
+                       "\t\tcheck_insane_mems_config(new_mems);\n\n"
+                       "\t\tspin_lock_irq(&callback_lock);\n"
+                       "\t\tcp->effective_mems = *new_mems;")
+    raw_mask_steps = []
+    if not (effective_guard in cpuset
+            and "\tupdate_nodemasks_hier(cs, &trialcs->mems_allowed);" in cpuset):
+        raw_mask_steps.append((
+            "kernel/cgroup/cpuset.c",
+            "\tif (retval < 0)\n\t\tgoto done;\n\n\tspin_lock_irq(&callback_lock);\n\tcs->mems_allowed = trialcs->mems_allowed;",
+            "\tif (retval < 0)\n\t\tgoto done;\n\n\tcheck_insane_mems_config(&trialcs->mems_allowed);\n\n\tspin_lock_irq(&callback_lock);\n\tcs->mems_allowed = trialcs->mems_allowed;",
+            T,
+        ))
     steps = [
         ("include/linux/cpuset.h",
          "extern struct static_key_false cpusets_pre_enable_key;\nextern struct static_key_false cpusets_enabled_key;\nstatic inline bool cpusets_enabled(void)",
@@ -735,10 +752,7 @@ def _cpuset_bailout_apply(ctx):
          "}\n"
          "\n/*\n * Cgroup v2 behavior is used on the \"cpus\" and \"mems\" control files when",
          T),
-        ("kernel/cgroup/cpuset.c",
-         "\tif (retval < 0)\n\t\tgoto done;\n\n\tspin_lock_irq(&callback_lock);\n\tcs->mems_allowed = trialcs->mems_allowed;",
-         "\tif (retval < 0)\n\t\tgoto done;\n\n\tcheck_insane_mems_config(&trialcs->mems_allowed);\n\n\tspin_lock_irq(&callback_lock);\n\tcs->mems_allowed = trialcs->mems_allowed;",
-         T),
+        *raw_mask_steps,
         ("kernel/cgroup/cpuset.c",
          "\tmems_updated = !nodes_equal(new_mems, cs->effective_mems);\n\n\tif (is_in_v2_mode())",
          "\tmems_updated = !nodes_equal(new_mems, cs->effective_mems);\n\n\tif (mems_updated)\n\t\tcheck_insane_mems_config(&new_mems);\n\n\tif (is_in_v2_mode())",

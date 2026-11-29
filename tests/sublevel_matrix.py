@@ -9,7 +9,7 @@ GROUP_COUNTS = {
 }
 
 PRE_APPLIED = {
-    "225": {
+    "226": {
         "stable_backport_core": {
             "fdtable_alloc_conventions",
             "fdtable_replace_fd_errno",
@@ -39,7 +39,8 @@ KNOWN_DEBT = {}
 
 SUPPORTED = tuple(PRE_APPLIED)
 
-DEFAULT_SUB_LEVEL = "225"
+DEFAULT_SUB_LEVEL = "226"
+LTS_REFERENCE_REV = "52f96c99c39e88251405a7b996c5a3a91c9b30a9"
 
 
 def pre_applied(sub_level, child):

@@ -467,6 +467,16 @@ def _release_sock_apply(ctx):
 		spin_lock_bh(&sk->sk_lock.slock);
 	}
 """
+    try:
+        sock = ctx.read("net/core/sock.c")
+    except FileNotFoundError:
+        sock = ""
+    release = sock.partition("void __release_sock(struct sock *sk)\n")[2].partition("\n}\n")[0]
+    upstream_tail = ("\t\t\tsk_backlog_rcv(sk, skb);\n\n\t\t\tskb = next;\n\n"
+                     "\t\t\tif (!(++nb & 15))\n\t\t\t\tcond_resched();\n"
+                     "\t\t} while (skb);\n\n\t\tspin_lock_bh(&sk->sk_lock.slock);")
+    if "\n\tint nb = 0;\n" in release and upstream_tail in release:
+        return "already_present", "__release_sock() already yields every 16 packets in the do-while loop"
     status, _results, detail = apply_steps(ctx, [("net/core/sock.c", old, new, T)])
     if status is None:
         return "blocked_by_shape", detail

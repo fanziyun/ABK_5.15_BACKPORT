@@ -2,7 +2,7 @@
 
 ABK external `module_set` that grafts upstream kernel features / optimizations /
 structural refactors onto the **`android13-5.15-lts` rolling branch** (its matrix
-row is keyed to the fetched tree's Makefile `SUBLEVEL`, currently .225 — see
+row is keyed to the fetched tree's Makefile `SUBLEVEL`, currently .226 — see
 "Lts-only maintenance" below for what a roll means). Batch 44 dropped the
 `5.15.167 / .178 / .194` release baselines. **This is not a kernel
 source tree** — it is a Python registry that rewrites one.
@@ -89,10 +89,9 @@ paths under the tree.
 ## Verification (exact order)
 
 A reference tree is required for the tree-level audits. Fetch one without cloning
-history: `bash tests/fetch_sublevel_tree.sh <branch> <outdir>` (gitiles-encoded,
-only the ~78 files the groups touch). Real branches per baseline are in
-`tests/fetch_sublevel_tree.sh` and `docs/porting_policy.md`. `tools/fetch_all_trees.sh`
-brings down all four into `build/abk-trees/<sublevel>`,
+history: `bash tests/fetch_sublevel_tree.sh <branch-or-commit> <outdir>` (gitiles-encoded,
+only the files the groups touch). `tools/fetch_all_trees.sh` fetches the pinned
+reference revision in `tests/sublevel_matrix.py` into `build/abk-trees/<sublevel>`,
 which is where the reference trees this repository audits against live --
 **`tmp/r167`/`tmp/r216` and friends are report directories, not trees**, and every
 one of the three tree audits fails on them with

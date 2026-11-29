@@ -249,11 +249,10 @@ is also the honest statement of what is actually verified.
 
 | sublevel | AOSP branch | os_patch_level | core pass 1 | perf pass 1 |
 |---|---|---|---|---|
-| 216 (rolling) | `android13-5.15-lts` | rolling | 58 applied + 8 present | 16 applied + 8 present |
+| 226 (rolling) | `android13-5.15-lts` | rolling | 70 applied + 9 present | 16 applied + 8 present |
 
-(Re-measured on the current registry against the fetched reference tree. The
-counts move with every batch, so this is a snapshot, not an invariant — and the
-key 216 is a snapshot too: see "Lts-only maintenance" below.)
+(Verified at `52f96c99c39e`. The counts and key are snapshots, not invariants:
+see "Lts-only maintenance" below.)
 
 The display child is a revert, so it inverts: the branch carries the 5.15.185
 valid-clones check, and its single group reports `applied`.
@@ -275,7 +274,8 @@ version-tagged so a later roll is a deliberate diff):
 - `cgroup_destroy_wq_split` (5.15.194), `pagealloc_cpuset_bailout` (5.15.191),
   `semaphore_wake_q` (5.15.180), `sched_steal_time_excess_drop` (5.15.179) and
   `sched_nohz_idle_balance_series` (5.15.174);
-- `huge_memory_imap_split_uaf` (5.15.y backport `f87c08060818`, 2026-08-19).
+- `huge_memory_imap_split_uaf` (5.15.y backport `f87c08060818`, 2026-08-19);
+- `vmscan_tasks_rcu_qs` (5.15.y backport `4cdc1bdf4094`).
 
 Batch 14's three zram writeback groups (`zram_wb_teardown`,
 `zram_writeback_bounds`, `zram_wb_limit_align`) apply and add no
@@ -287,10 +287,9 @@ module docstring before editing either one.
 
 The expectations live in `tests/sublevel_matrix.py`, which both `tests/smoke.sh`
 and `tests/step_audit.py` read (keyed by the tree's Makefile `SUBLEVEL`, or
-`ABK_TEST_SUB_LEVEL`). Fetch the reference tree with
-`bash tests/fetch_sublevel_tree.sh android13-5.15-lts build/abk-trees/216` — it
-pulls only the files the groups touch, so no kernel clone is needed. Adding a
-baseline means adding a matrix entry; it does not mean adding version gating.
+`ABK_TEST_SUB_LEVEL`). Fetch the pinned reference with
+`bash tools/fetch_all_trees.sh`. It pulls only the files the groups touch;
+rolling the reference updates the single matrix entry, not the engine's gates.
 
 Note that `fdtable_alloc_conventions` reporting `already_present` means
 `fs/file.c` carries **no** module marker there — the 5.15.195 `replace_fd()`
@@ -324,8 +323,10 @@ pass silently. A hard failure forces a conscious re-key. The recipe after every
 absorbs a commit whose group is missing from `PRE_APPLIED` stays green on CI
 indefinitely while the tree-level audits — the only real check — are never run.
 Running the local audits is mandatory after every lts re-fetch.
-`tools/fetch_all_trees.sh` now reports a key/directory mismatch at fetch time,
-but that is a hint, not a substitute for re-proving.
+`tools/fetch_all_trees.sh` reproduces the reference revision pinned in
+`tests/sublevel_matrix.py`. For a new roll, fetch the new branch or commit into
+a fresh directory before re-keying; the helper's `SUBLEVEL` check does not
+replace the tree audits.
 
 Two safeguards landed with Batch 44 so a roll cannot be papered over:
 `tests/smoke.sh` refuses an unsupported SUBLEVEL **before** pass 1 rewrites the

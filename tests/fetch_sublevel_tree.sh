@@ -6,7 +6,7 @@
 # tests/smoke.sh and tests/step_audit.py accept as a source tree.
 #
 # Usage:
-#   bash tests/fetch_sublevel_tree.sh <branch> <outdir>
+#   bash tests/fetch_sublevel_tree.sh <branch-or-commit> <outdir>
 #   bash tests/fetch_sublevel_tree.sh --self-test-decode   # decode() only
 #   bash tests/fetch_sublevel_tree.sh --decode-only          # decode stdin->stdout
 #
@@ -42,7 +42,11 @@ elif [ -z "$BRANCH" ] || [ -z "$OUTDIR" ]; then
   exit 2
 fi
 
-BASE="https://android.googlesource.com/kernel/common/+/refs/heads/$BRANCH"
+if [[ "$BRANCH" =~ ^[0-9a-f]{40}$ ]]; then
+  BASE="https://android.googlesource.com/kernel/common/+/$BRANCH"
+else
+  BASE="https://android.googlesource.com/kernel/common/+/refs/heads/$BRANCH"
+fi
 
 # Every path the groups read or write, plus Makefile (sublevel) and the
 # defconfig the children require on the command line.
