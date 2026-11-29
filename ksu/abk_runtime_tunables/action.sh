@@ -4,6 +4,7 @@ set -u
 MODDIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
 . "$MODDIR/common.sh"
 . "$MODDIR/zram-policy.sh"
+. "$MODDIR/iorap-native.sh"
 
 ABK_STDOUT=1
 
@@ -176,7 +177,7 @@ abk_status_report() {
   abk_supervisor_state cfr "proactive reclaim"
   abk_supervisor_state psi "per-cgroup PSI policy"
   abk_supervisor_state lru_gen "MGLRU reassert"
-  abk_supervisor_state iorap-watch "launch record/prefetch"
+  abk_show "iorapd" "$("$ABK_GETPROP" init.svc.iorapd 2>/dev/null)"
 
   echo "-- module log --"
   _sr_log="$(abk_log_file)"
@@ -245,8 +246,11 @@ case "${1:-status}" in
   launch)
     abk_action_launch "$@"
     ;;
+  iorap-policy)
+    abk_iorap2_apply
+    ;;
   *)
-    echo "usage: action.sh [status|pass|takeover|unlock|launch [warm|drop] [iters]]" >&2
+    echo "usage: action.sh [status|pass|takeover|unlock|launch [warm|drop] [iters]|iorap-policy]" >&2
     exit 2
     ;;
 esac

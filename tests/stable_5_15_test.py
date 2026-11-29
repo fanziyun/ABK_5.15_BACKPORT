@@ -2925,7 +2925,7 @@ def test_runtime_tunables_module():
         return
 
     required = ("module.prop", "common.sh", "zram-policy.sh", "post-fs-data.sh",
-                "service.sh", "action.sh", "iorap-watch.sh", "tunables.conf",
+                "service.sh", "action.sh", "iorap-native.sh", "uninstall.sh", "tunables.conf",
                 "embed.conf", "sepolicy.rule", "README.md")
     for name in required:
         check(f"module ships {name}", (module_dir / name).is_file())
@@ -2975,7 +2975,7 @@ def test_runtime_tunables_module():
     check("both module.conf versions move together",
           len(_versions) == 2 and _versions[0] == _versions[1], _versions)
     check("module.conf carries the released version",
-          _versions == ["0.80.0", "0.80.0"], _versions)
+          _versions == ["0.81.0", "0.81.0"], _versions)
 
     rule = (module_dir / "sepolicy.rule").read_text(encoding="utf-8")
     rule_statements = [line.strip() for line in rule.splitlines()
@@ -3286,7 +3286,7 @@ def test_runtime_tunables_module():
           and "abk_supervisor_state psi" in action_source)
     check("the companion README records the two-boot rule and every supervisor",
           "two boots" in readme_source
-          and "five supervisors" in readme_source)
+          and "four supervisors" in readme_source)
     _pid_writes = []
     for _sh in sorted(module_dir.glob("*.sh")):
         _pid_writes += re.findall(r'abk_pid_write\s+(\S+)\s+"([^"]*)"',
@@ -3315,14 +3315,12 @@ def test_runtime_tunables_module():
         "cfr": "Sailboat_cfr_supervisor",
         "psi": "Sailboat_psi_supervisor",
         "lru_gen": "Sailboat_lrugen_supervisor",
-        "iorap-watch": "Sailboat_iorap_supervisor",
     }
     _expected_comm = {
         "zram": "Sail_zram",
         "cfr": "Sail_cfr",
         "psi": "Sail_psi",
         "lru_gen": "Sail_lrugen",
-        "iorap-watch": "Sail_iorap",
     }
     _names_fn = common_sh[common_sh.index("abk_supervisor_name() {"):
                           common_sh.index("abk_set_comm() {")]
@@ -3336,7 +3334,7 @@ def test_runtime_tunables_module():
         check(f"the {_key} supervisor carries comm {_name}",
               _table.get(_key, ("", ""))[1] == _name, _table)
     check("one mapping function is the only place either name is written",
-          len(_table) == 5
+          len(_table) == len(_expected_long)
           and all(common_sh.count(_n) == 1 for _n in
                   list(_expected_long.values()) + list(_expected_comm.values())),
           _table)
@@ -3356,8 +3354,7 @@ def test_runtime_tunables_module():
             ("--supervise-zram", "zram", "abk_zram_supervisor_main"),
             ("--supervise-cfr", "cfr", "abk_cfr_supervisor_main"),
             ("--supervise-psi", "psi", "abk_psi_supervisor_main"),
-            ("--supervise-lru-gen", "lru_gen", "abk_lru_gen_supervisor_main"),
-            ("--supervise-iorap", "iorap-watch", "abk_iorap_main")):
+            ("--supervise-lru-gen", "lru_gen", "abk_lru_gen_supervisor_main")):
         _line = next((ln for ln in service_sh.splitlines()
                       if ln.strip().startswith(_arg + ")")), "")
         check(f"{_arg} sets comm before the supervisor body runs",

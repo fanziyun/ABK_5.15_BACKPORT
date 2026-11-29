@@ -245,6 +245,20 @@ abk_stable_backport_apply_child() {
     --family "$family" ${unsupported_flag:+"$unsupported_flag"}
 }
 
+abk_stable_backport_overlay_iorap2() {
+  local mode="${ABK_515_IORAP2:-n}" family
+  case "$mode" in
+    n) return 0 ;;
+    m|y) ;;
+    *) abk_die "ABK_515_IORAP2 must be n, m or y" ;;
+  esac
+  family="$(abk_stable_backport_target_family)" || return 0
+  [ "$family" = android13-5.15 ] || return 0
+  "$(abk_python)" "$MODULE_DIR/scripts/abk_iorap2_overlay.py" \
+    "$(abk_stable_backport_common_dir)" "$DEFCONFIG" "$mode"
+  abk_log "iorap2: enabled native V3 driver (CONFIG_SAILBOAT_IORAP2=$mode)"
+}
+
 abk_stable_backport_apply_selected() {
   local child_id
 
@@ -267,6 +281,7 @@ abk_stable_backport_apply_selected() {
     # invocation does not overlay three times.
     if [ "$child_id" = "stable_backport_core" ]; then
       abk_stable_backport_overlay_of_address
+      abk_stable_backport_overlay_iorap2
     fi
     # The moon_kmsg payload is a misc input feature; it rides with the perf
     # child so a per-child invocation still installs it exactly once.
@@ -287,5 +302,6 @@ abk_stable_backport_apply_selected() {
   done
   # Overlay the pre-rework of/address.c once, after the Python children.
   abk_stable_backport_overlay_of_address
+  abk_stable_backport_overlay_iorap2
   abk_stable_backport_overlay_moon_kmsg
 }

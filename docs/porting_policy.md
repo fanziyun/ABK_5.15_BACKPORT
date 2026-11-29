@@ -249,7 +249,7 @@ is also the honest statement of what is actually verified.
 
 | sublevel | AOSP branch | os_patch_level | core pass 1 | perf pass 1 |
 |---|---|---|---|---|
-| 226 (rolling) | `android13-5.15-lts` | rolling | 70 applied + 9 present | 16 applied + 8 present |
+| 226 (rolling) | `android13-5.15-lts` | rolling | 68 applied + 9 present | 16 applied + 8 present |
 
 (Verified at `52f96c99c39e`. The counts and key are snapshots, not invariants:
 see "Lts-only maintenance" below.)

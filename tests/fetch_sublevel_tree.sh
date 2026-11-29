@@ -124,6 +124,8 @@ FETCH_FILES=(
   # check cannot see the gap.
   drivers/of/address.c
   drivers/input/Makefile
+  drivers/misc/Kconfig
+  drivers/misc/Makefile
   # Batch 15 (ABK_ABI_PATCH_SUITE absorption): the files the absorbed
   # optimization groups anchor in.  Note io_uring/io_uring.c is the 5.15
   # monolith (~11k lines) -- 6.1 split it into 56 files, so the suite's
