@@ -35,9 +35,9 @@ static bool valid_real(const struct iorap2_v3_query *record, size_t size, const 
 
 int main(int argc, char **argv)
 {
-	struct iorap2_v3_collect req = { 0 };
+	struct iorap2_v3_collect req = { 0 }, other;
 	struct iorap2_v3_query query = { 0 }, *record = NULL;
-	char name[] = "./iorap2-smoke-XXXXXX", page[TEST_PAGE] = { 0 };
+	char name[] = "./iorap2-smoke-XXXXXX", page[2 * TEST_PAGE] = { 0 };
 	struct iorap2_v3_seq_file *entry;
 	const char *step = "create test file";
 	int fd = -1, dev = -1, ret = 1;
@@ -54,8 +54,8 @@ int main(int argc, char **argv)
 	if (fd < 0)
 		goto out;
 	step = "populate test file";
-	for (i = 0; i < 4; ++i)
-		if (write(fd, page, sizeof(page)) != sizeof(page))
+	for (i = 0; i < 3; ++i)
+		if (write(fd, page, TEST_PAGE) != TEST_PAGE)
 			goto out;
 	step = "open iorap2";
 	dev = open("/dev/iorap_dev", O_CLOEXEC | O_RDWR);
@@ -74,11 +74,20 @@ int main(int argc, char **argv)
 	step = "start capture";
 	if (ioctl(dev, IORAP2_V3_START, &req) != 0)
 		goto out;
-	step = "read known file range";
-	if (pread(fd, page, sizeof(page), 2 * TEST_PAGE) != sizeof(page))
+	step = "read across EOF";
+	if (pread(fd, page, sizeof(page), 2 * TEST_PAGE) != TEST_PAGE)
+		goto out;
+	other = req;
+	other.pid++;
+	step = "ignore mismatched finish";
+	if (ioctl(dev, IORAP2_V3_FINISH, &other) != 0)
+		goto out;
+	other.pid = 0;
+	step = "preserve capture after invalid start";
+	if (ioctl(dev, IORAP2_V3_START, &other) != -1 || errno != EINVAL)
 		goto out;
 	step = "finish capture";
-	if (ioctl(dev, IORAP2_V3_FINISH, &req) != 0)
+	if (ioctl(dev, IORAP2_V3_FINISH, real ? &other : &req) != 0)
 		goto out;
 	query.uid = req.uid;
 	memcpy(query.package, req.package, sizeof(query.package));

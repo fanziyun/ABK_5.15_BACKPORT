@@ -42,7 +42,9 @@ elif [ -z "$BRANCH" ] || [ -z "$OUTDIR" ]; then
   exit 2
 fi
 
+PINNED=0
 if [[ "$BRANCH" =~ ^[0-9a-f]{40}$ ]]; then
+  PINNED=1
   BASE="https://android.googlesource.com/kernel/common/+/$BRANCH"
 else
   BASE="https://android.googlesource.com/kernel/common/+/refs/heads/$BRANCH"
@@ -311,14 +313,29 @@ if [ "$DECODE_ONLY" = "1" ]; then
 fi
 
 mkdir -p "$OUTDIR"
+provenance="$OUTDIR/.abk-fetch-provenance"
+
+provenance_key() {
+  local hash
+  hash=$(sha256sum < "$1") || return 1
+  printf '%s %s %s\n' "$BRANCH" "${hash%% *}" "$2"
+}
+
+reusable() {
+  local key
+  acceptable "$1" || return 1
+  [ "$PINNED" = 1 ] || return 0
+  [ -f "$provenance" ] || return 1
+  key=$(provenance_key "$1" "$2") || return 1
+  grep -Fxq -- "$key" "$provenance"
+}
+
 echo "fetching ${#FETCH_FILES[@]} files from $BRANCH into $OUTDIR"
 
 failed=0
 for rel in "${FETCH_FILES[@]}"; do
   dst="$OUTDIR/$rel"
-  # Gap-filling, not re-downloading: a complete tree is a no-op, so a retry
-  # pass cannot damage a file that is already good.
-  if acceptable "$dst"; then
+  if reusable "$dst" "$rel"; then
     continue
   fi
   mkdir -p "$(dirname "$dst")"
@@ -333,6 +350,9 @@ for rel in "${FETCH_FILES[@]}"; do
   fi
   if acceptable "$part"; then
     mv "$part" "$dst"
+    if [ "$PINNED" = 1 ]; then
+      provenance_key "$dst" "$rel" >> "$provenance"
+    fi
   else
     echo "  SUSPECT $rel ($(wc -c < "$part") bytes) - probably rate-limited, re-run" >&2
     rm -f "$part"

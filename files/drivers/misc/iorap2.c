@@ -12,6 +12,7 @@
 #include <linux/mutex.h>
 #include <linux/pid.h>
 #include <linux/proc_fs.h>
+#include <linux/rcupdate.h>
 #include <linux/sched/signal.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
@@ -19,6 +20,7 @@
 #include <linux/uaccess.h>
 #include <linux/user_namespace.h>
 #include <linux/vmalloc.h>
+#include <linux/workqueue.h>
 #include <trace/hooks/mm.h>
 
 #include "iorap2_v3.h"
@@ -78,6 +80,9 @@ struct iorap2_record {
 struct iorap2_client {
 	u64 generation;
 };
+
+static void iorap2_expire_captures(struct work_struct *work);
+static DECLARE_DELAYED_WORK(iorap2_expiry, iorap2_expire_captures);
 
 static DEFINE_MUTEX(iorap2_ioctl_lock);
 static DEFINE_SPINLOCK(iorap2_capture_lock);
@@ -186,13 +191,25 @@ out:
 static void iorap2_read(void *unused, struct file *file, loff_t pos, size_t size)
 {
 	u64 bytes = (u64)IORAP2_FILE_PAGES << IORAP2_V3_PAGE_SHIFT;
+	loff_t file_size;
 	u64 end;
 
-	if (pos < 0 || (u64)pos >= bytes || !size)
+	if (!READ_ONCE(iorap2_nr_active) || !file || pos < 0 || (u64)pos >= bytes || !size)
 		return;
+	file_size = i_size_read(file_inode(file));
+	if (pos >= file_size)
+		return;
+	bytes = min_t(u64, bytes, file_size);
 	end = (u64)pos + min_t(u64, size, bytes - (u64)pos);
 	iorap2_touch(file, pos >> IORAP2_V3_PAGE_SHIFT,
 		     DIV_ROUND_UP_ULL(end, 1U << IORAP2_V3_PAGE_SHIFT));
+}
+
+static void iorap2_mmap_miss(void *unused, struct file *file, pgoff_t start,
+			     pgoff_t len, pgoff_t index, bool buffer)
+{
+	if (!buffer && index < IORAP2_FILE_PAGES)
+		iorap2_read(unused, file, (loff_t)index << PAGE_SHIFT, PAGE_SIZE);
 }
 
 static void iorap2_map(void *unused, struct file *file, pgoff_t first,
@@ -227,6 +244,28 @@ static void iorap2_free_capture(struct iorap2_capture *capture)
 		fput(capture->files[i].file);
 	put_pid(capture->pid);
 	kvfree(capture);
+}
+
+static void iorap2_expire_captures(struct work_struct *work)
+{
+	unsigned long now, delay = IORAP2_SESSION_TTL;
+	unsigned int i;
+
+	mutex_lock(&iorap2_ioctl_lock);
+	now = jiffies;
+	for (i = 0; i < ARRAY_SIZE(iorap2_active); i++) {
+		struct iorap2_capture *capture = iorap2_active[i];
+
+		if (!capture)
+			continue;
+		if (time_after_eq(now, capture->expires))
+			iorap2_free_capture(iorap2_detach(i));
+		else
+			delay = min(delay, capture->expires - now);
+	}
+	if (iorap2_nr_active)
+		schedule_delayed_work(&iorap2_expiry, delay);
+	mutex_unlock(&iorap2_ioctl_lock);
 }
 
 static struct iorap2_record *iorap2_find_record(kuid_t uid, const char *package)
@@ -372,11 +411,12 @@ static int iorap2_compile(struct iorap2_capture *capture)
 static int iorap2_control(unsigned int cmd, void __user *arg)
 {
 	struct iorap2_v3_collect request;
-	struct iorap2_capture *capture;
+	struct iorap2_capture *capture, *old;
 	struct iorap2_record *record;
 	unsigned int i, free_slot = IORAP2_SESSIONS;
 	unsigned long flags;
 	struct pid *pid;
+	bool live;
 	kuid_t uid;
 	u32 nr;
 	int ret;
@@ -388,6 +428,7 @@ static int iorap2_control(unsigned int cmd, void __user *arg)
 	uid = make_kuid(&init_user_ns, le32_to_cpu(request.uid));
 	if (!uid_valid(uid))
 		return -EINVAL;
+	nr = le32_to_cpu(request.pid);
 	for (i = 0; i < ARRAY_SIZE(iorap2_active); i++) {
 		capture = iorap2_active[i];
 		if (capture && time_after_eq(jiffies, capture->expires)) {
@@ -400,6 +441,12 @@ static int iorap2_control(unsigned int cmd, void __user *arg)
 		}
 		if (!iorap2_key_matches(&capture->key, uid, request.package))
 			continue;
+		if (cmd == IORAP2_V3_START) {
+			free_slot = i;
+			break;
+		}
+		if (cmd == IORAP2_V3_FINISH && nr && pid_vnr(capture->pid) != nr)
+			return 0;
 		capture = iorap2_detach(i);
 		if (cmd == IORAP2_V3_FINISH) {
 			ret = iorap2_compile(capture);
@@ -407,7 +454,6 @@ static int iorap2_control(unsigned int cmd, void __user *arg)
 			return ret == -ENOENT ? 0 : ret;
 		}
 		iorap2_free_capture(capture);
-		free_slot = i;
 	}
 	if (cmd == IORAP2_V3_CLEAR) {
 		record = iorap2_find_record(uid, request.package);
@@ -421,12 +467,18 @@ static int iorap2_control(unsigned int cmd, void __user *arg)
 		return 0;
 	if (free_slot == IORAP2_SESSIONS)
 		return -EBUSY;
-	nr = le32_to_cpu(request.pid);
 	if (!nr || nr > INT_MAX)
 		return -EINVAL;
 	pid = find_get_pid(nr);
 	if (!pid)
 		return -ESRCH;
+	rcu_read_lock();
+	live = pid_task(pid, PIDTYPE_TGID) != NULL;
+	rcu_read_unlock();
+	if (!live) {
+		put_pid(pid);
+		return -ESRCH;
+	}
 	capture = kvzalloc(sizeof(*capture), GFP_KERNEL);
 	if (!capture) {
 		put_pid(pid);
@@ -437,9 +489,14 @@ static int iorap2_control(unsigned int cmd, void __user *arg)
 	capture->key.uid = uid;
 	strscpy(capture->key.package, request.package, sizeof(capture->key.package));
 	spin_lock_irqsave(&iorap2_capture_lock, flags);
+	old = iorap2_active[free_slot];
 	iorap2_active[free_slot] = capture;
-	WRITE_ONCE(iorap2_nr_active, iorap2_nr_active + 1);
+	if (!old)
+		WRITE_ONCE(iorap2_nr_active, iorap2_nr_active + 1);
 	spin_unlock_irqrestore(&iorap2_capture_lock, flags);
+	if (!old && iorap2_nr_active == 1)
+		schedule_delayed_work(&iorap2_expiry, IORAP2_SESSION_TTL);
+	iorap2_free_capture(old);
 	iorap2_starts++;
 	return 0;
 }
@@ -571,9 +628,14 @@ static int __init iorap2_init(void)
 	ret = register_trace_android_vh_filemap_map_pages(iorap2_map, NULL);
 	if (ret)
 		goto unregister_read;
+	ret = register_trace_android_vh_page_cache_miss(iorap2_mmap_miss, NULL);
+	if (ret)
+		goto unregister_map;
 	ret = misc_register(&iorap2_device);
 	if (!ret)
 		return 0;
+	unregister_trace_android_vh_page_cache_miss(iorap2_mmap_miss, NULL);
+unregister_map:
 	unregister_trace_android_vh_filemap_map_pages(iorap2_map, NULL);
 unregister_read:
 	unregister_trace_android_vh_filemap_read(iorap2_read, NULL);
@@ -589,9 +651,11 @@ static void __exit iorap2_exit(void)
 
 	misc_deregister(&iorap2_device);
 	proc_remove(iorap2_proc);
+	unregister_trace_android_vh_page_cache_miss(iorap2_mmap_miss, NULL);
 	unregister_trace_android_vh_filemap_map_pages(iorap2_map, NULL);
 	unregister_trace_android_vh_filemap_read(iorap2_read, NULL);
 	tracepoint_synchronize_unregister();
+	cancel_delayed_work_sync(&iorap2_expiry);
 	for (i = 0; i < ARRAY_SIZE(iorap2_active); i++)
 		iorap2_free_capture(iorap2_detach(i));
 	for (i = 0; i < ARRAY_SIZE(iorap2_records); i++)

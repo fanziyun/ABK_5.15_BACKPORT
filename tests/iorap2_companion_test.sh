@@ -66,4 +66,24 @@ abk_iorap2_apply
 [ "$writes" = 4 ]
 [ "$value" = true ]
 [ ! -e "$state" ]
+
+(
+  NVBASE=$ABK_STATE_DIR
+  MODID=abk_runtime_tunables
+  MODPATH="$NVBASE/modules_update/$MODID"
+  ABK_STATE_DIR="$NVBASE/modules/$MODID/state"
+  mkdir -p "$ABK_STATE_DIR" "$MODPATH"
+  want=1
+  value=false
+  abk_iorap2_apply
+  [ "$value" = true ]
+  abort() { printf '%s\n' "$*" >&2; exit 1; }
+  . "$ROOT/ksu/abk_runtime_tunables/customize.sh"
+  ABK_STATE_DIR="$MODPATH/state"
+  [ "$(abk_read "$ABK_STATE_DIR/iorap2.preread-original")" = false ]
+  want=0
+  abk_iorap2_apply
+  [ "$value" = false ]
+  [ ! -e "$ABK_STATE_DIR/iorap2.preread-original" ]
+)
 printf '%s\n' 'Native stock-switch policy OK (mock only)'

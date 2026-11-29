@@ -389,7 +389,7 @@ mislabel a whole run. The protocol, and what decides the shipped default, is
 
 The four supervisors are zram, cfr, psi and lru_gen. Native iorap2 has no watcher: the stock framework starts collection and the stock daemon initiates preread.
 
-Set `iorap.native.enable=1` only with a tested matching driver. The companion uses the existing `PrereadEnable` init rule and never modifies the ROM package. The framework reads the property during initialization, so verify on the following boot as well. To roll back, set the key to `0` and run `action.sh iorap-policy` before disabling the companion or switching kernels. The uninstall hook also restores an original `false` recorded by this module. Existing `true` settings are not taken over.
+Set `iorap.native.enable=1` only with a tested matching driver. The companion uses the existing `PrereadEnable` init rule and never modifies the ROM package. The framework reads the property during initialization, so verify on the following boot as well. To roll back, set the key to `0` and run `action.sh iorap-policy` before disabling the companion or switching kernels. The uninstall hook restores an original `false` recorded by this module; ordinary KernelSU ZIP upgrades copy that rollback record into the staged module. Existing `true` settings are not taken over.
 
 **Process names.** `ps` names a process after its `argv[0]`, so `service.sh` is not
 a useful answer to "what is this `sh` doing". Each spawn therefore creates
