@@ -429,6 +429,11 @@ HyperOS V3 driver. `ABK_515_IORAP2=m` is for a matching-kernel module test;
 `ABK_515_IORAP2=y` builds the same source in. The overlay and rollback must
 keep both sources, Kconfig, Kbuild and defconfig in sync.
 
+`files/mm/dynamic_readahead.c` is the native-name HyperOS driver.
+`SAIL_515_DYNAMIC_READAHEAD` defaults to `y` and builds the driver into the
+kernel; `m` builds a matching-kernel test `.ko` and `n` is a diagnostic
+opt-out. The companion owns only `enable`; the ROM owns `fault_around`. See `docs/dynamic_readahead.md`.
+
 What the repo **publishes** is only what the module needs: the registry
 (`scripts/`), its tests (`tests/`), the docs, `setup.sh`, `module.conf`, `public.md`
 and the two distribution trees (`tools/`, `ksu/`). Everything else is **local-only

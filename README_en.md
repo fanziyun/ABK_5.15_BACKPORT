@@ -14,7 +14,7 @@
 | **Proactive reclaim** | `memory.reclaim` gets decaying batch sizes, a `swappiness=` argument, and no longer blocks system suspend |
 | **kcompressd offload** | Compress-and-swap-out moves off kswapd onto a per-node kthread, so reclaim latency excludes compression cost |
 | **Low-memory fast fail** | Under pressure, THP-class high-order allocations fall back to their caller after one try instead of blocking in direct reclaim |
-| **Dynamic readahead** | Halved readahead windows for background tasks, saving memory on low-RAM devices |
+| **HyperOS dynamic readahead (opt-in)** | Shrinks background readahead under pressure and restores the stock `fault_around` UID interface |
 | **MGLRU** | Aging feedback, refault detection and workingset cleanup at the upstream v6.14 versions; the reclaim loop and dirty/writeback handling at the upstream v7.2 rewrite |
 | **Page alloc / cgroup / fault paths** | Cpuset insane-config bail-out, lock-free percpu freelist reads, per-memcg proactive reclaim, hugepage fault fast path |
 
@@ -103,7 +103,7 @@ Knobs:
 - `/sys/module/page_alloc/parameters/abk_gfp_fastfail*` — high-order fast-fail
 - `/sys/module/cpufreq_schedutil/parameters/abk_sf_*` / `abk_sc_*` — smart-freq
   floor and cap
-- `/sys/module/readahead/parameters/dynamic_readahead` — dynamic readahead
+- `/sys/module/dynamic_readahead/parameters/{enable,fault_around}` — stock switch and ROM-owned UID interface (default `SAIL_515_DYNAMIC_READAHEAD=y`; `m` is only for paired-kernel tests)
 - `/proc/iorap_node/collect` — stock V3 handshake and counters (`ABK_515_IORAP2=y` builds in, `m` is for matching-kernel module tests)
 - `zram.abk_comp_algo` / `zram.abk_lock_algo` / `zram.abk_recomp_algo` — the
   compressor lock

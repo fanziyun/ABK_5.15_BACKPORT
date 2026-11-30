@@ -306,7 +306,7 @@ and carries this repository's copyright.
 | kcompressd | MediaTek (Qun-Wei Lin); userspace-facing fork `firelzrd/kcompressd-unofficial` 0.5 (GPL-2.0), Masahito Suzuki | Batch 41's swap-out compression worker | upstream has no 5.15 patch, and the original adds `struct pglist_data` fields the GKI ABI pins, so the graft is a re-carriage |
 | iorap2 / Xiaomi launch-boost (`mi_lb_*`) | Xiaomi | Batches 50/51's background readahead suppression and launch prefetch | the source is a vendor `.ko` decompiled for behaviour; the `/dev/iorap` userspace contract is deliberately not ported |
 | WALT smart-freq | Qualcomm Technologies | the schedutil smart-freq floor and cap | vendor code shipped as source in the popsicle-w-oss branch; only the policy is mirrored, through ACK vendor hooks |
-| `mi_dynamic_readahead` | OPLUS | Batch 9-1's low-memory background readahead cap | vendor source header is quoted in `scripts/abk_stable_core.py`; the policy is re-expressed on ACK hooks |
+| `mi_dynamic_readahead` | OPLUS / Xiaomi Kernel Open Source | Two low-memory callbacks (Batch 9-1, superseded by Batch 81), plus the observed HyperOS `fault_around` ABI | The source notice is retained in [`files/mm/dynamic_readahead.c`](../files/mm/dynamic_readahead.c); Batch 81 uses existing ACK hooks and reimplements the vendor module's UID ABI |
 
 ## Groups authored by this repository
 

@@ -111,7 +111,7 @@ abk_status_report() {
   abk_show_or_absent "zram.abk_recomp_algo" \
     "$ABK_SYS_ROOT/module/zram/parameters/abk_recomp_algo"
   abk_show_or_absent "dynamic_readahead" \
-    "$ABK_SYS_ROOT/module/readahead/parameters/dynamic_readahead"
+    "$ABK_SYS_ROOT/module/dynamic_readahead/parameters/enable"
   abk_show "scheduler / cpufreq" \
     "owned by sailboat addon 2 (ksu/sailboat_addon_2): governor, abk_sf_* floor, abk_sc_* cap"
   abk_show "pelt multiplier" \
@@ -147,12 +147,15 @@ abk_status_report() {
     abk_show_or_absent "$_sr_ra_par" \
       "$ABK_SYS_ROOT/module/readahead/parameters/$_sr_ra_par"
   done
-  echo "-- fault-around (namespace memory) --"
-  for _sr_mem_par in fault_around_enable fault_around_sys_uid \
-      fault_around_app_only fault_around_app; do
-    abk_show_or_absent "$_sr_mem_par" \
-      "$ABK_SYS_ROOT/module/memory/parameters/$_sr_mem_par"
-  done
+  _sr_fa="$ABK_SYS_ROOT/module/dynamic_readahead/parameters/fault_around"
+  abk_show "fault_around permission" "$(abk_cfg readahead.fault_around_permissions 1)"
+  if [ -e "$_sr_fa" ]; then
+    _sr_fa_dac="$(stat -c '%u:%g %a' "$_sr_fa" 2>/dev/null)"
+    _sr_fa_label="$(ls -Zd "$_sr_fa" 2>/dev/null | awk '{print $1}')"
+    abk_show "fault_around" "${_sr_fa_dac:-DAC unknown} ${_sr_fa_label:-label unknown} (UID list owned by HyperOS)"
+  else
+    abk_show "fault_around" "absent"
+  fi
 
   echo "-- per-cgroup pressure (PSI) --"
   abk_show "psi.cgroup" "$(abk_psi_mode) (protect=$(abk_psi_protect), interval=$(abk_psi_interval)s)"
@@ -177,6 +180,7 @@ abk_status_report() {
   abk_supervisor_state cfr "proactive reclaim"
   abk_supervisor_state psi "per-cgroup PSI policy"
   abk_supervisor_state lru_gen "MGLRU reassert"
+  abk_supervisor_state readahead "dynamic readahead reassert"
   abk_show "iorapd" "$("$ABK_GETPROP" init.svc.iorapd 2>/dev/null)"
 
   echo "-- module log --"

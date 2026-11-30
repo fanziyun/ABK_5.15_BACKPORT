@@ -1,0 +1,7 @@
+(type sailboat_sysfs_fault_around)
+(roletype object_r sailboat_sysfs_fault_around)
+(typeattributeset fs_type (sailboat_sysfs_fault_around))
+(typeattributeset sysfs_type (sailboat_sysfs_fault_around))
+(genfscon sysfs "/module/dynamic_readahead/parameters/fault_around" file (u object_r sailboat_sysfs_fault_around ((s0) (s0))))
+(allow init sailboat_sysfs_fault_around (file (getattr setattr)))
+(allow system_server sailboat_sysfs_fault_around (file (getattr open write)))

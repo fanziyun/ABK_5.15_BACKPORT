@@ -1,0 +1,5 @@
+type sailboat_sysfs_fault_around fs_type
+typeattribute sailboat_sysfs_fault_around sysfs_type
+allow sailboat_sysfs_fault_around sysfs filesystem associate
+allow init sailboat_sysfs_fault_around file { getattr setattr }
+allow system_server sailboat_sysfs_fault_around file { getattr open write }

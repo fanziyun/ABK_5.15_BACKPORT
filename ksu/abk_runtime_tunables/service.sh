@@ -10,6 +10,7 @@ case "${1:-}" in
   --supervise-zram) abk_set_comm "$(abk_supervisor_name zram comm)"; abk_zram_supervisor_main; exit 0 ;;
   --supervise-cfr) abk_set_comm "$(abk_supervisor_name cfr comm)"; abk_cfr_supervisor_main; exit 0 ;;
   --supervise-psi) abk_set_comm "$(abk_supervisor_name psi comm)"; abk_psi_supervisor_main; exit 0 ;;
+  --supervise-readahead) abk_set_comm "$(abk_supervisor_name readahead comm)"; abk_readahead_supervisor_main; exit 0 ;;
   --supervise-lru-gen) abk_set_comm "$(abk_supervisor_name lru_gen comm)"; abk_lru_gen_supervisor_main; exit 0 ;;
 esac
 
@@ -92,6 +93,14 @@ if [ "$(abk_psi_mode)" = keep ]; then
   abk_log "psi.cgroup=keep: per-cgroup pressure accounting left as the kernel set it"
 else
   abk_spawn --supervise-psi psi
+fi
+
+if abk_readahead_supported; then
+  if abk_readahead_mode >/dev/null; then
+    abk_spawn --supervise-readahead readahead
+  else
+    abk_warn "readahead.dynamic_readahead: expected a boolean, ignored"
+  fi
 fi
 
 # The ROM's init rewrites lru_gen/enabled to 0 after post-fs-data.

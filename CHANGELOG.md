@@ -2,7 +2,7 @@
 
 本文件是唯一的批次档案：每个已落地 Batch 的完整原文（政策变更说明、落地明细表、调试/试错记录、验证结果、审计基线）按 Batch 倒序排列；原 `plan.md` 的批次索引行、候选、延后项、排除记录与禁区清单已于 2026-10-22 逐字并入文末的 [附录](#appendix-plan)，`plan.md` 已清空停用。最前面另有一节 [交付日志总览：九项优化](#overview-nine)：把清单式的九项功能（内存分配 hook、线程调度 hook、空实现修复、低内存立刻碎片回收、EEVDF、async_depth、zram writeback、bio batching、重压缩）按顺序重排，逐项给出批次/组/证据并与下面的 Batch 小节互链；第 10 项往下续写：记本轮 `8a73e95` → HEAD 的四个提交（Batch 25 companion v0.9.0 → Batch 26 core v0.30.0 → companion v0.9.2 → v0.9.3），也就是「前九项在这台设备上能不能用、数据可不可信」。
 
-**分工**：`README.md`（中文）/ `README_en.md`（英文）是面向用户的总览——做什么、怎么注入、刷入后有什么；**本文件是技术细节的权威出处**：某个移植组为什么这么落、锚点形态怎么选、KMI 槽位怎么处理、真机实测数据是多少、当时排除了什么及其证据。想知道「细节」就先查本文件顶部的总览表，再进对应 Batch 小节；移植政策与红线在 `docs/porting_policy.md`，锚点机制与验证顺序在 `AGENTS.md`。103 个移植组（core 78 / perf 24 / display 1）的逐批清单分布在各小节里，运行时权威计数以 `tests/sublevel_matrix.py` 的 `GROUP_COUNTS` 为准（单测断言它与注册表一致）。
+**分工**：`README.md`（中文）/ `README_en.md`（英文）是面向用户的总览——做什么、怎么注入、刷入后有什么；**本文件是技术细节的权威出处**：某个移植组为什么这么落、锚点形态怎么选、KMI 槽位怎么处理、真机实测数据是多少、当时排除了什么及其证据。想知道「细节」就先查本文件顶部的总览表，再进对应 Batch 小节；移植政策与红线在 `docs/porting_policy.md`，锚点机制与验证顺序在 `AGENTS.md`。101 个移植组（core 76 / perf 24 / display 1）的逐批清单分布在各小节里，运行时权威计数以 `tests/sublevel_matrix.py` 的 `GROUP_COUNTS` 为准（单测断言它与注册表一致）。
 
 <a id="overview-nine"></a>
 
@@ -1288,6 +1288,16 @@ MGLRU 压缩触发频率;后台抑制的收益(前台页缓存/IO 带宽保护)�
 都真实编入,不是死代码),构建 `.config` 给出 `CONFIG_CPUSETS=y`(门控开,
 载荷为活代码),`config_gate_audit.py` 对该 `.config` 通过(仅已记录的
 DARK_GATES,无本组新增)。
+
+<a id="batch-81"></a>
+
+## Batch 81（HyperOS 原厂 dynamic_readahead，v0.83.0，core 78 → 76 组）
+
+- 证据：[MiCode dijun-v-oss](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/dijun-v-oss/xiaomi-modules/mi_dynamic_readahead/dynamic_readahead.c) 的 OPLUS/Xiaomi 实现只有两个低内存预读回调和 `enable`；6.18/Android 17 模块另有按 UID 的 `fault_around` 及 large-folio 绕过逻辑。HyperOS `miui-services.jar` 的 `DisableFaultAroundPolicy` 确实写旧路径，目标 `.226` 的原实现未提供它。
+- 同一 Kbuild 名 `dynamic_readahead` 对应 `SAIL_515_DYNAMIC_READAHEAD=n|m|y`，发布默认设为 `y`，`n` 只作诊断关闭。复用 `.226` 的三个现成 hook，不增加缺少底层行为的 large-folio 接口。水位遍历放在内核侧，`m` 只导出一个窄查询；注册失败或卸载会注销并同步。后台精确匹配，保留 5.15 适配的实时任务排除和水位刷新。
+- 删除 Batch 9-1、Batch 74 与旧 companion 写端；Batch 73 的后台前缀判定保持独立。原厂 `0660` 名单按 `uid % 10000` 的 512 位协议处理，保留其它 probe 的否决。伴生 v0.26.0 只重断言原厂 `enable`，不伪造 Android 属性、不触碰 ROM 的 UID 名单。[接口、编译和真机门槛](docs/dynamic_readahead.md)。
+
+- 真机：内置 `y` 档已启动，`enable` 和原厂 UID ABI 可用，旧节点消失。本机原厂云控库无 `DisableScenarioCode`。重启读取一次合规的本地包名后，`system_server` 记录 `updateParam type: 1817`，但节点 `open` 返回 `EACCES`；原厂 init 的 `chown` 被 SELinux 拒绝，属主保持 `root:root 0660`。针对该节点的 [ROM 策略片段](docs/dynamic_readahead_fault_around.cil) 尚未部署。
 
 <a id="batch-80"></a>
 
@@ -8400,6 +8410,8 @@ suite 已覆盖的热点路径（fdtable/close_range/pid/slab/hugepage/io_uring/
 <a id="appendix-plan"></a>
 
 ## 附录：批次索引、候选、排除记录与禁区清单（原 `plan.md`）
+
+- [x] Batch 81：原厂 `dynamic_readahead` 双产物与 ROM ABI，替换 Batch 9-1/74，见 [Batch 81](#batch-81)。
 
 > 2026-10-22 并入本文件；原 `plan.md` 已清空停用，此后只维护本节。
 

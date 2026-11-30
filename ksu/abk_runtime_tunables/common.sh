@@ -183,6 +183,7 @@ lru_gen.enable
 lru_gen.min_ttl_ms
 thp.mode
 readahead.dynamic_readahead
+readahead.fault_around_permissions
 psi.cgroup
 psi.cgroup.protect
 psi.cgroup.interval_sec
@@ -199,10 +200,6 @@ iorap.native.enable
 kcompressd.monitor_interval_sec
 kcompressd.swapcached_warn_mb
 kcompressd.depth_warn
-fault_around.enable
-fault_around.sys_uid
-fault_around.app_only
-fault_around.app_uids
 swapin.window_enable
 swapin.boost_enable
 swapin.boost_pages
@@ -313,6 +310,7 @@ abk_supervisor_name() {
     cfr) _sn_long=Sailboat_cfr_supervisor; _sn_comm=Sail_cfr ;;
     psi) _sn_long=Sailboat_psi_supervisor; _sn_comm=Sail_psi ;;
     lru_gen) _sn_long=Sailboat_lrugen_supervisor; _sn_comm=Sail_lrugen ;;
+    readahead) _sn_long=Sailboat_dra_supervisor; _sn_comm=Sail_dra ;;
     *) return 1 ;;
   esac
   if [ "${2:-long}" = "comm" ]; then
@@ -521,19 +519,29 @@ abk_apply_thp() {
   return 0
 }
 
+abk_readahead_mode() {
+  _ra_val="$(abk_cfg readahead.dynamic_readahead 1)"
+  abk_norm_yn "${_ra_val:-1}"
+}
+
 abk_apply_readahead_knob() {
-  _ra_node="$ABK_SYS_ROOT/module/readahead/parameters/dynamic_readahead"
-  [ -e "$_ra_node" ] || return 0
-  _ra_val="$(abk_cfg readahead.dynamic_readahead '')"
-  [ -n "$_ra_val" ] || return 0
-  case "$_ra_val" in
-    0|1|Y|N|y|n)
-      abk_write "$_ra_node" "$_ra_val" \
-        && abk_log "dynamic_readahead=$_ra_val"
-      ;;
-    *) abk_warn "readahead.dynamic_readahead: '$_ra_val' is not 0|1, ignored" ;;
-  esac
-  return 0
+  _ra_want="$(abk_readahead_mode)" || return 0
+  abk_sync_node "$ABK_SYS_ROOT/module/dynamic_readahead/parameters/enable"     "$_ra_want" readahead.dynamic_readahead
+}
+
+abk_readahead_supported() {
+  [ -e "$ABK_SYS_ROOT/module/dynamic_readahead/parameters/enable" ] ||
+    zcat "${ABK_PROC_CONFIG:-/proc/config.gz}" 2>/dev/null |
+      grep -qE '^CONFIG_SAIL_DYNAMIC_READAHEAD=[my]$'
+}
+
+abk_readahead_supervisor_main() {
+  abk_pid_write readahead "$$"
+  _ra_interval="$(abk_clamp_uint "$(abk_cfg vm.reassert_interval_sec 60)" 5 86400)" || _ra_interval=60
+  while :; do
+    abk_apply_readahead_knob
+    sleep "$_ra_interval"
+  done
 }
 
 abk_psi_mode() {
@@ -670,47 +678,6 @@ abk_sync_node() {
   return 0
 }
 
-abk_apply_fault_around_knobs() {
-  _fa_d="$ABK_SYS_ROOT/module/memory/parameters"
-  _fa_v="$(abk_cfg fault_around.enable '')"
-  if [ -n "$_fa_v" ]; then
-    _fa_v="$(abk_norm_yn "$_fa_v")" || _fa_v=""
-    [ -n "$_fa_v" ] && abk_sync_node \
-      "$_fa_d/fault_around_enable" "$_fa_v" fault_around.enable
-  fi
-  _fa_v="$(abk_cfg fault_around.sys_uid '')"
-  if [ -n "$_fa_v" ]; then
-    _fa_v="$(abk_norm_yn "$_fa_v")" || _fa_v=""
-    [ -n "$_fa_v" ] && abk_sync_node \
-      "$_fa_d/fault_around_sys_uid" "$_fa_v" fault_around.sys_uid
-  fi
-  _fa_v="$(abk_cfg fault_around.app_only '')"
-  if [ -n "$_fa_v" ]; then
-    _fa_v="$(abk_norm_yn "$_fa_v")" || _fa_v=""
-    [ -n "$_fa_v" ] && abk_sync_node \
-      "$_fa_d/fault_around_app_only" "$_fa_v" fault_around.app_only
-  fi
-  _fa_list="$(abk_cfg fault_around.app_uids '')"
-  [ -e "$_fa_d/fault_around_app" ] || return 0
-  _fa_norm="$(printf '%s' "$_fa_list" | tr ',' ' ')"
-  _fa_exp="$(for _fa_u in $_fa_norm; do
-    if abk_is_uint "$_fa_u" && [ "$_fa_u" -ge 10000 ] && [ "$_fa_u" -le 99999 ]; then
-      printf '%s\n' "$_fa_u"
-    elif [ "$_fa_u" != "0" ]; then
-      abk_warn "fault_around.app_uids: '$_fa_u' ignored"
-    fi
-  done | sort -n -u | head -n 64 | tr '\n' ',')"
-  _fa_exp="${_fa_exp%,}"
-  _fa_cur="$(abk_read "$_fa_d/fault_around_app" | tr -d ' \t\r\n')"
-  [ "$_fa_cur" = "$_fa_exp" ] && return 0
-  abk_write "$_fa_d/fault_around_app" 0 || return 0
-  for _fa_u in $(printf '%s' "$_fa_exp" | tr ',' ' '); do
-    abk_write "$_fa_d/fault_around_app" "$_fa_u" || return 0
-  done
-  abk_log "fault_around.app_uids=$_fa_exp"
-  return 0
-}
-
 abk_apply_swapin_knobs() {
   _si_d="$ABK_SYS_ROOT/module/readahead/parameters"
   for _si_pair in \
@@ -743,7 +710,6 @@ abk_apply_swapin_knobs() {
 }
 
 abk_apply_policy_knobs() {
-  abk_apply_fault_around_knobs
   abk_apply_swapin_knobs
   return 0
 }

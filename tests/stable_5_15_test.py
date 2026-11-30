@@ -1366,45 +1366,6 @@ def test_batch8_rcu_nocb_cpu_default_all():
               status2 == "already_present", status2)
 
 
-def test_batch9_dynamic_readahead():
-    print("Batch 9 dynamic_readahead_lowmem")
-    import abk_stable_core as core
-
-    group = next((g for g in core.PATCH_GROUPS
-                  if g.key == "dynamic_readahead_lowmem"), None)
-    check("dynamic_readahead group registered", group is not None)
-    if group is None:
-        return
-    check("dynamic_readahead touches its two source files",
-          set(group.files) == {"mm/readahead.c", "mm/Kconfig"}, group.files)
-
-    readahead = core._DRA_RA_OLD + "\nvoid\nfile_ra_state_init(void){}\n"
-    kconfig = core._DRA_KC_OLD + "\n\tdef_bool y\n"
-    with tempfile.TemporaryDirectory() as tmp:
-        ctx = make_ctx(tmp, {
-            "mm/readahead.c": readahead,
-            "mm/Kconfig": kconfig,
-        })
-        status, detail = core._dynamic_readahead_apply(ctx)
-        check("dynamic_readahead fixture applies all steps",
-              status == "applied", (status, detail))
-        patched = {rel: ctx.read(rel) for rel in ctx.pending_writes()}
-        check("readahead policy registers the max-page hook",
-              "register_trace_android_vh_ra_tuning_max_page" in
-              patched["mm/readahead.c"])
-        check("readahead policy registers the readaround hook",
-              "register_trace_android_vh_tune_mmap_readaround" in
-              patched["mm/readahead.c"])
-        check("policy is gated by the module-owned Kconfig symbol",
-              "config ABK_DYNAMIC_READAHEAD" in patched["mm/Kconfig"])
-        check("no vendor xring dependency leaks into the graft",
-              "qos_inherit" not in patched["mm/readahead.c"])
-        ctx2 = make_ctx(tmp, patched)
-        status2, _detail2 = core._dynamic_readahead_apply(ctx2)
-        check("dynamic_readahead fixture is idempotent",
-              status2 == "already_present", status2)
-
-
 def test_batch80_unfairmem():
     print("Batch 80 mi_unfairmem")
     import abk_stable_core as core
@@ -2958,7 +2919,7 @@ def test_runtime_tunables_module():
 
     required = ("module.prop", "common.sh", "zram-policy.sh", "post-fs-data.sh",
                 "service.sh", "action.sh", "iorap-native.sh", "customize.sh", "uninstall.sh",
-                "tunables.conf",
+                "tunables.conf", "fault-around-access.sh", "fault-around.rule",
                 "embed.conf", "sepolicy.rule", "README.md")
     for name in required:
         check(f"module ships {name}", (module_dir / name).is_file())
@@ -3008,7 +2969,7 @@ def test_runtime_tunables_module():
     check("both module.conf versions move together",
           len(_versions) == 2 and _versions[0] == _versions[1], _versions)
     check("module.conf carries the released version",
-          _versions == ["0.82.0", "0.82.0"], _versions)
+          _versions == ["0.83.0", "0.83.0"], _versions)
 
     rule = (module_dir / "sepolicy.rule").read_text(encoding="utf-8")
     rule_statements = [line.strip() for line in rule.splitlines()
@@ -3319,7 +3280,7 @@ def test_runtime_tunables_module():
           and "abk_supervisor_state psi" in action_source)
     check("the companion README records the two-boot rule and every supervisor",
           "two boots" in readme_source
-          and "four supervisors" in readme_source)
+          and "zram, cfr, psi, lru_gen and readahead" in readme_source)
     _pid_writes = []
     for _sh in sorted(module_dir.glob("*.sh")):
         _pid_writes += re.findall(r'abk_pid_write\s+(\S+)\s+"([^"]*)"',
@@ -3348,12 +3309,14 @@ def test_runtime_tunables_module():
         "cfr": "Sailboat_cfr_supervisor",
         "psi": "Sailboat_psi_supervisor",
         "lru_gen": "Sailboat_lrugen_supervisor",
+        "readahead": "Sailboat_dra_supervisor",
     }
     _expected_comm = {
         "zram": "Sail_zram",
         "cfr": "Sail_cfr",
         "psi": "Sail_psi",
         "lru_gen": "Sail_lrugen",
+        "readahead": "Sail_dra",
     }
     _names_fn = common_sh[common_sh.index("abk_supervisor_name() {"):
                           common_sh.index("abk_set_comm() {")]
@@ -3387,6 +3350,7 @@ def test_runtime_tunables_module():
             ("--supervise-zram", "zram", "abk_zram_supervisor_main"),
             ("--supervise-cfr", "cfr", "abk_cfr_supervisor_main"),
             ("--supervise-psi", "psi", "abk_psi_supervisor_main"),
+            ("--supervise-readahead", "readahead", "abk_readahead_supervisor_main"),
             ("--supervise-lru-gen", "lru_gen", "abk_lru_gen_supervisor_main")):
         _line = next((ln for ln in service_sh.splitlines()
                       if ln.strip().startswith(_arg + ")")), "")
@@ -6396,9 +6360,11 @@ def test_batch73_swapin_readahead_window():
     check("the fault-path helper carries no lock/sleep/allocation",
           not any(x in ra for x in ("mutex_lock", "GFP_KERNEL", "schedule(",
                                     "wait_on_page")))
-    check("the classifier reuse carries its own config gate (trap 7)",
-          "#ifdef CONFIG_ABK_DYNAMIC_READAHEAD" in ra
-          and "abk_dra_is_background_task()" in ra and "#else" in ra)
+    check("swap-in keeps prefix/RT classification without the file-RA module",
+          "#ifdef CONFIG_CPUSETS" in ra and "cpuset_cgrp_id" in ra
+          and "cgroup_name(cgrp, name, sizeof(name));" in ra
+          and 'strncmp(name, "background", sizeof(name) - 1)' in ra
+          and "rt_task(current)" in ra and "DYNAMIC_READAHEAD" not in ra)
     check("the whole block is CONFIG_SWAP gated",
           "#ifdef CONFIG_SWAP" in ra and "#endif" in ra)
 
@@ -6430,151 +6396,6 @@ def test_batch73_swapin_readahead_window():
         status3, detail3 = b73._swapin_window_apply(ctx2)
         check("a moved window computation blocks the group",
               status3 == "blocked_by_shape", (status3, detail3))
-
-
-MEMORY_FA_FIXTURE = (
-    "static vm_fault_t do_read_fault(struct vm_fault *vmf)\n"
-    "{\n"
-    "\tstruct vm_area_struct *vma = vmf->vma;\n"
-    "\tvm_fault_t ret = 0;\n"
-    "\tbool should_around = true;\n"
-    "\n"
-    "\ttrace_android_vh_tune_fault_around_bytes(&fault_around_bytes);\n"
-    "\n"
-    "\t/*\n"
-    "\t * Let's call ->map_pages() first and use ->fault() as fallback\n"
-    "\t * if page by the offset is not ready to be mapped (cold cache or\n"
-    "\t * something).\n"
-    "\t */\n"
-    "\ttrace_android_vh_should_fault_around(vmf, &should_around);\n"
-    "\tif (vma->vm_ops->map_pages && fault_around_bytes >> PAGE_SHIFT > 1 && should_around) {\n"
-    "\t\tif (likely(!userfaultfd_minor(vmf->vma)))\n"
-    "\t\t\tret = do_fault_around(vmf);\n"
-    "\t}\n"
-    "\treturn ret;\n"
-    "}\n"
-)
-
-
-def test_batch74_fault_around_app_policy():
-    import tempfile
-    from pathlib import Path as _Path
-
-    tmpdir = _Path(tempfile.mkdtemp(prefix="abk-b74-"))
-    """Batch 74: per-uid fault-around policy after the vendor hook."""
-    print("Batch 74: fault_around_app_policy (per-uid fault-around)")
-    import abk_stable_core as core
-    import batch74_core_fault_around_app_policy as b74
-
-    group = next((g for g in core.PATCH_GROUPS
-                  if g.key == "fault_around_app_policy"), None)
-    check("fault_around_app_policy group registered", group is not None)
-    if group is None:
-        return
-    check("the group owns exactly mm/memory.c",
-          group.files == [b74.MEMORY_C], group.files)
-
-    steps = b74.build_steps()
-    check("two required steps, both in mm/memory.c",
-          [rel for rel, _o, _n, req in steps] == [b74.MEMORY_C] * 2
-          and all(req for _r, _o, _n, req in steps),
-          [(rel, req) for rel, _o, _n, req in steps])
-
-    for index, (_rel, old, new, _req) in enumerate(steps):
-        check(f"step {index}'s anchor is unique in the pristine fixture",
-              MEMORY_FA_FIXTURE.count(old) == 1, MEMORY_FA_FIXTURE.count(old))
-        check(f"step {index}'s replacement is not already in the pristine "
-              "fixture", new not in MEMORY_FA_FIXTURE)
-
-    for i, (_rel, _old, new_i, _req) in enumerate(steps):
-        for j, (_rel2, old_j, new_j, _req2) in enumerate(steps):
-            if i == j or new_i in old_j:
-                continue
-            check(f"step {i} does not pre-create step {j}'s replacement",
-                  new_j not in new_i)
-
-    def_step, call_step = steps
-    check("the policy block is inserted above do_read_fault(), keeping its "
-          "head verbatim",
-          def_step[2].endswith(def_step[1])
-          and def_step[2].startswith(b74._POLICY_BLOCK), def_step[2][:80])
-    hook_line, if_line = call_step[1].split("\n")[:2]
-    check("the call is inserted between the hook and the if it feeds",
-          call_step[2].startswith(hook_line + "\n")
-          and call_step[2].endswith(if_line + "\n"))
-    check("the call site adds exactly one abk_fa_adjust() call",
-          call_step[2].count(b74.CALL_SITE) == 1, call_step[2])
-
-    policy = b74._POLICY_BLOCK
-    check("defaults are performance-first (enable/sys_uid on, app_only off)",
-          "static bool fault_around_enable __read_mostly = true;" in policy
-          and "static bool fault_around_sys_uid __read_mostly = true;" in policy
-          and re.search(r"static bool fault_around_app_only __read_mostly;",
-                        policy) is not None, policy[:200])
-    check("the uid is read through current_uid()/from_kuid(), not a cred "
-          "offset", b74.UID_READ in policy
-          and "current_cred()" not in policy
-          and "->cred" not in policy
-          and "cred->uid" not in policy)
-    check("the bitmap is 90000 bits indexed by uid - 10000",
-          b74.BITMAP_DEF in policy
-          and "uid - ABK_FA_APP_UID_BASE" in policy)
-    check("the bitmap access is range-checked before indexing",
-          "if (uid > ABK_FA_APP_UID_LAST)" in policy)
-    check("writers take the mutex, the fault path is lockless",
-          b74.LOCK_DEF in policy
-          and "mutex_lock(&abk_fa_app_lock);" in policy
-          and "test_bit(uid - ABK_FA_APP_UID_BASE" in policy)
-    check("the three policy gates are present in order",
-          b74.GATE_ENABLE in policy and b74.GATE_SYS_UID in policy
-          and b74.GATE_APP_ONLY in policy)
-    check("write 0 clears the list", b74.CLEAR_CALL in policy)
-    check("the getter caps the printed list at 64 uids and guards the buffer",
-          b74.READ_BOUND in policy and "if (len > PAGE_SIZE - 16)" in policy)
-    check("the parameters are the four documented knobs",
-          all(pin in policy for pin in (b74.PARAM_ENABLE, b74.PARAM_SYS_UID,
-                                        b74.PARAM_APP_ONLY, b74.PARAM_APP)))
-    check("the marker rides in the payload", b74.MARKER in policy)
-
-    root = tmpdir / "b74"
-    (root / "mm").mkdir(parents=True, exist_ok=True)
-    (root / b74.MEMORY_C).write_text(MEMORY_FA_FIXTURE, encoding="utf-8")
-    ctx = GraftContext(root, 220, "android13-5.15")
-    status, _results, detail = apply_steps(ctx, steps)
-    check("both steps land on the pristine fixture", status == "applied",
-          (status, detail))
-    patched = (root / b74.MEMORY_C).read_text(encoding="utf-8")
-    check("the call follows the hook call",
-          patched.index(b74.CALL_SITE) > patched.index(b74.HOOK_CALL))
-    check("the policy block precedes its only caller",
-          patched.index(b74.ADJUST_DEF) < patched.index(b74.DO_READ_FAULT_PROBE))
-
-    result = group.run(GraftContext(root, 220, "android13-5.15"))
-    check("second pass is already_present",
-          result["status"] == "already_present", result["status"])
-    check("second pass is byte-identical",
-          (root / b74.MEMORY_C).read_text(encoding="utf-8") == patched)
-
-    root3 = tmpdir / "b74-markerless"
-    (root3 / "mm").mkdir(parents=True, exist_ok=True)
-    markerless = patched.replace(b74.MARKER, "sailboat_marker_reflowed")
-    (root3 / b74.MEMORY_C).write_text(markerless, encoding="utf-8")
-    result = group.run(GraftContext(root3, 220, "android13-5.15"))
-    check("a tree whose marker was lost but whose payload survives is "
-          "blocked_by_shape", result["status"] == "blocked_by_shape",
-          result["status"])
-    check("the marker-loss refusal writes nothing",
-          (root3 / b74.MEMORY_C).read_text(encoding="utf-8") == markerless)
-
-    root2 = tmpdir / "b74-unknown"
-    (root2 / "mm").mkdir(parents=True, exist_ok=True)
-    unknown = MEMORY_FA_FIXTURE.replace(b74.HOOK_CALL + "\n", "")
-    (root2 / b74.MEMORY_C).write_text(unknown, encoding="utf-8")
-    result = group.run(GraftContext(root2, 220, "android13-5.15"))
-    check("a tree without the hook call site is blocked_by_shape",
-          result["status"] == "blocked_by_shape", result["status"])
-    check("a blocked group writes nothing",
-          (root2 / b74.MEMORY_C).read_text(encoding="utf-8") == unknown)
 
 
 def test_port_review_regressions():
@@ -6649,7 +6470,6 @@ def main():
     test_batch6_registration()
     test_batch8_pagealloc_fallback_reuse()
     test_batch8_rcu_nocb_cpu_default_all()
-    test_batch9_dynamic_readahead()
     test_batch80_unfairmem()
     test_batch10_zram_async_recompress()
     test_batch10_sched_smart_policy()
@@ -6698,7 +6518,6 @@ def main():
     test_batch71_kcompressd_wb_pin()
     test_batch72_kcompressd_swapcache_drop()
     test_batch73_swapin_readahead_window()
-    test_batch74_fault_around_app_policy()
     test_port_review_regressions()
     test_fetch_decode_roundtrip()
     test_workflow_expressions_are_ascii()

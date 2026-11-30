@@ -17,7 +17,7 @@
 | **主动回收增强** | `memory.reclaim` 单次回收量衰减、支持 `swappiness=` 参数、休眠不被回收阻塞 |
 | **kcompressd 卸载** | 压缩与换出移出 kswapd 至每节点独立线程，回收时延不含压缩耗时 |
 | **低内存快速失败** | 内存压力下 THP 类高阶分配一次尝试即回退调用方，不阻塞 direct reclaim |
-| **动态预读** | 后台任务预读窗口减半，低内存机型节省内存 |
+| **HyperOS 动态预读（可选）** | 后台低内存缩窗，并接回原厂 `fault_around` UID 策略 |
 | **MGLRU** | 多代 LRU 的老化反馈、refault 判定与工作集清理采用上游 v6.14 版本，回收循环与 dirty 写回采用上游 v7.2 重写 |
 | **页面分配 / cgroup / 缺页路径** | cpuset 异常配置提前退出、percpu freelist 无锁读、per-memcg 主动回收、巨页缺页快速路径等 |
 
@@ -94,7 +94,7 @@ set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_display_fix;after_p
 
 - `/sys/module/page_alloc/parameters/abk_gfp_fastfail*` —— 高阶分配快速失败
 - `/sys/module/cpufreq_schedutil/parameters/abk_sf_*` / `abk_sc_*` —— 智能调频下限与上限
-- `/sys/module/readahead/parameters/dynamic_readahead` —— 动态预读
+- `/sys/module/dynamic_readahead/parameters/{enable,fault_around}` —— 原厂动态预读开关和 ROM 的 UID 接口（默认 `SAIL_515_DYNAMIC_READAHEAD=y`；`m` 仅用于已配对内核的测试）
 - `/proc/iorap_node/collect` —— 原厂 V3 版本和计数（显式以 `ABK_515_IORAP2=y` 内建，`m` 仅供匹配内核的测试模块）
 - `zram.abk_comp_algo` / `zram.abk_lock_algo` / `zram.abk_recomp_algo` —— 算法锁
 - `vm.kcompressd` —— 卸载线程软上限
