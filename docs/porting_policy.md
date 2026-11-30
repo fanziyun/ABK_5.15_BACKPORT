@@ -519,7 +519,7 @@ a function.
 One gap is deliberately **not** closed by the companion: the ROM's own zram
 daemon (`mmd_setup`, Android 16's Rust memory daemon) needs
 `CONFIG_ZRAM_WRITEBACK`, which no userspace can supply. Enabling it is a
-config-tier decision (`ABK_515_DEFCONFIG_ROM=1` → `CONFIG_ZRAM_WRITEBACK=y`,
+config-tier decision (`SAIL_515_DEFCONFIG_ROM=1` → `CONFIG_ZRAM_WRITEBACK=y`,
 off by default) and it now **coexists** with the algorithm policy: the companion
 takes writeback ownership only when the kernel exposes the node and nobody owns
 it (`backing_dev` is `none` and `mmd.setup_complete` is unset), preserves an

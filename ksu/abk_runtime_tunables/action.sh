@@ -89,7 +89,10 @@ abk_status_report() {
     else
       abk_show "zram writeback" "not built in (CONFIG_ZRAM_WRITEBACK off)"
     fi
-    if abk_zram_need_rewrite; then
+    if abk_zram_rom_owned; then
+      abk_show "policy" "ROM owns XR zram; companion writes disabled"
+      abk_show "zgroup_enable" "$(abk_read "$ABK_ZRAM_DIR/zgroup_enable")"
+    elif abk_zram_need_rewrite; then
       abk_show "policy" "not in force -- a rewrite is pending"
     elif abk_zram_need_swap_area; then
       abk_show "policy" "not in force -- the swap area is missing"
@@ -195,6 +198,10 @@ abk_status_report() {
 }
 
 abk_action_pass() {
+  if abk_zram_rom_owned; then
+    abk_log "XR zram: ROM owns the compression policy"
+    return 0
+  fi
   abk_cfg_lint
   abk_zram_reassert || true
   _ap_age="$(abk_cfg zram.recomp.idle_age_sec 900)"

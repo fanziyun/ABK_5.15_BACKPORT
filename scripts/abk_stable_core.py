@@ -3246,7 +3246,8 @@ _PSI_CMDLINE_TOKEN = "cgroup_disable=pressure"
 
 def _config_enablement_apply(ctx):
     align = os.environ.get("ABK_515_DEFCONFIG_ALIGN", "").strip() == "1"
-    rom = os.environ.get("ABK_515_DEFCONFIG_ROM", "").strip() == "1"
+    rom = os.environ.get("SAIL_515_DEFCONFIG_ROM",
+                         os.environ.get("ABK_515_DEFCONFIG_ROM", "")).strip() == "1"
     psi = os.environ.get("ABK_515_DEFCONFIG_PSI", "").strip() == "1"
     configs = list(_MODULE_CONFIGS)
     tiers = ["module-owned symbols only"]
@@ -4900,6 +4901,24 @@ PATCH_GROUPS = PATCH_GROUPS + [
         ],
         ["drivers/block/zram/zram_drv.c"],
         _zram_disksize_1to1_apply,
+    ),
+]
+
+from batch82_core_zram_comp_stats import build_steps as _zram_comp_stats_steps  # noqa: E402
+
+
+def _zram_comp_size_stats_apply(ctx):
+    status, _results, detail = apply_steps(ctx, _zram_comp_stats_steps())
+    return (status or "blocked_by_shape"), detail
+
+
+PATCH_GROUPS = PATCH_GROUPS + [
+    PatchGroup(
+        "zram_comp_size_stats",
+        "HyperOS comp_size_stats compression-length counters on 4 KiB zram",
+        ["6.18 XR zram comp_size_stats and software write-path ABI"],
+        ["drivers/block/zram/zram_drv.c", "drivers/block/zram/zram_drv.h"],
+        _zram_comp_size_stats_apply,
     ),
 ]
 

@@ -71,17 +71,21 @@ abk_log "service: kernel $(uname -r 2>/dev/null)"
 abk_cfg_lint
 abk_iorap2_apply || abk_warn "iorap2: native policy not applied"
 
-abk_zram_wait_ready
-if abk_zram_ensure; then
-  abk_log "zram policy in force: primary=$(abk_zram_primary) secondary=$(abk_zram_secondary)"
+if abk_zram_rom_owned; then
+  abk_log "XR zram: ROM owns swap, compression and backing"
 else
-  abk_warn "zram policy is not in force yet; the supervisor will re-check"
-fi
+  abk_zram_wait_ready
+  if abk_zram_ensure; then
+    abk_log "zram policy in force: primary=$(abk_zram_primary) secondary=$(abk_zram_secondary)"
+  else
+    abk_warn "zram policy is not in force yet; the supervisor will re-check"
+  fi
 
-if [ "$(abk_cfg zram.recomp.enable 1)" = "1" ]; then
-  abk_spawn --supervise-zram zram
-else
-  abk_log "zram.recomp.enable=0: recompression sweeps disabled"
+  if [ "$(abk_cfg zram.recomp.enable 1)" = "1" ]; then
+    abk_spawn --supervise-zram zram
+  else
+    abk_log "zram.recomp.enable=0: recompression sweeps disabled"
+  fi
 fi
 
 if [ "$(abk_cfg cfr.enable 0)" = "1" ]; then

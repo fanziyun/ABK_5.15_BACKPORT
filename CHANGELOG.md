@@ -1289,6 +1289,15 @@ MGLRU 压缩触发频率;后台抑制的收益(前台页缓存/IO 带宽保护)�
 载荷为活代码),`config_gate_audit.py` 对该 `.config` 通过(仅已记录的
 DARK_GATES,无本组新增)。
 
+<a id="batch-82"></a>
+
+## Batch 82（HyperOS zram 统计与原厂所有权，v0.84.0，core 76 → 77 组）
+
+- 4 KiB zram 添加只读 `comp_size_stats`。按 6.18 `xr_zram` 的四个长度分桶在软件压缩成功后、整页存放判定之前累计，`total` 为四档之和，随 reset 清零；不改变算法或 I/O。伴侣检测到原厂 `zgroup_enable` 节点即让行，不等待其变为 `1`，避免与原厂配置竞争。
+- 伴侣 v0.27.0 在 HyperOS 安装及早期启动核对并持久启用 `persist.sys.xring_extm.enable=true`、`persist.sys.umms.v2=true`、`persist.miui.extm.enable=1`。回写配置档改用 `SAIL_515_DEFCONFIG_ROM`；仅新变量不存在时回读旧变量。
+- 此批不提供 XR 回写 ioctl 或 `memory.xswapd.*`。此 ROM 的 `system_perf_init` 向 XR ioctl 传递 `/data` 底层块设备和 FIEMAP 区间，但 ioctl 未传入文件引用；原厂失败分支还可删除文件而不撤销已安装的区间。在没有可验证的独占后备存储或文件生命周期协议前，不接受此映射，不宣告 XR 回写就绪。
+- 固定 `.226` 基线通过单测、锚点、内容、回滚及配置审计。Clang 17 编译内建 `zram_drv.o`，回写开关 `n/y` 均通过（未开启 LTO/CFI）；未刷机，也未验证伴侣的真机冷启动持久化。
+
 <a id="batch-81"></a>
 
 ## Batch 81（HyperOS 原厂 dynamic_readahead，v0.83.0，core 78 → 76 组）
@@ -8411,6 +8420,7 @@ suite 已覆盖的热点路径（fdtable/close_range/pid/slab/hugepage/io_uring/
 
 ## 附录：批次索引、候选、排除记录与禁区清单（原 `plan.md`）
 
+- [x] Batch 82：原厂 zram 诊断、伴侣 ExtM 持久属性和 XR 所有权保护，见 [Batch 82](#batch-82)。
 - [x] Batch 81：原厂 `dynamic_readahead` 双产物与 ROM ABI，替换 Batch 9-1/74，见 [Batch 81](#batch-81)。
 
 > 2026-10-22 并入本文件；原 `plan.md` 已清空停用，此后只维护本节。

@@ -230,7 +230,7 @@ require 选 **`ABK kernel compile (android13-5.15-lts)`**（有编译结论的�
   而 KMI 槽位/anchor 冲突只在共存时才暴露，所以「默认配置绿」不等于「出厂能编」。要与出厂同形就把出厂描述符
   填进 `ABK_CI_EXTRA_MODULES`。
 - **模块开关档位**：门禁只通过 `custom_kernel_options` 传 `CONFIG_ZRAM_WRITEBACK=y`；模块自己的 tier 开关
-  （`ABK_515_DEFCONFIG_ROM` / `_PSI` / `_ALIGN` 等）是**本地环境变量**，ABK 的构建没有传这些 env 的通道，
+  （`SAIL_515_DEFCONFIG_ROM` / `ABK_515_DEFCONFIG_PSI` / `ABK_515_DEFCONFIG_ALIGN` 等）是**本地环境变量**，ABK 的构建没有传这些 env 的通道，
   所以门禁编的是「模块默认档 + 内核片段」这个组合，不等于任何一种线上档位。要覆盖某一档，得先让 ABK 侧
   支持把这些 env 传进去。
 - **超时**：90 分钟用尽时门禁会顺手取消那个 ABK run（别继续烧 CI），按「超时未完成」报红；门禁 job 自己撞上

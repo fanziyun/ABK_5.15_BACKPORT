@@ -1964,14 +1964,16 @@ def test_config_tiers():
     import os
 
     ENV_NAMES = ("ABK_515_DEFCONFIG_ALIGN", "ABK_515_DEFCONFIG_ROM",
-                 "ABK_515_DEFCONFIG_PSI")
+                 "SAIL_515_DEFCONFIG_ROM", "ABK_515_DEFCONFIG_PSI")
 
-    def enabled(env_name, psi_status="applied", psi_detail="probe-drop"):
+    def enabled(env_name, psi_status="applied", psi_detail="probe-drop", *, env=None):
         saved = {k: os.environ.get(k) for k in ENV_NAMES}
         for key in saved:
             os.environ.pop(key, None)
         if env_name:
             os.environ[env_name] = "1"
+        if env:
+            os.environ.update(env)
         caught = {}
 
         class Probe:
@@ -1999,7 +2001,15 @@ def test_config_tiers():
 
     _s, _d, plain, plain_cmd = enabled(None)
     _s, _d, align, align_cmd = enabled("ABK_515_DEFCONFIG_ALIGN")
-    status, detail, rom, rom_cmd = enabled("ABK_515_DEFCONFIG_ROM")
+    status, detail, rom, rom_cmd = enabled("SAIL_515_DEFCONFIG_ROM")
+    _s, _d, legacy_rom, _c = enabled("ABK_515_DEFCONFIG_ROM")
+    _s, _d, disabled_rom, _c = enabled("ABK_515_DEFCONFIG_ROM",
+                                      env={"SAIL_515_DEFCONFIG_ROM": "0"})
+    _s, _d, preferred_rom, _c = enabled("SAIL_515_DEFCONFIG_ROM",
+                                       env={"ABK_515_DEFCONFIG_ROM": "0"})
+    check("ROM tier prefers SAIL over ABK and retains a fallback",
+          legacy_rom == preferred_rom == rom and "ZRAM_WRITEBACK" not in disabled_rom,
+          (legacy_rom, preferred_rom, disabled_rom))
     psi_status, psi_detail, psi, psi_cmd = enabled("ABK_515_DEFCONFIG_PSI")
 
     check("module-owned tier enables the module's own symbols",
@@ -2920,7 +2930,7 @@ def test_runtime_tunables_module():
     required = ("module.prop", "common.sh", "zram-policy.sh", "post-fs-data.sh",
                 "service.sh", "action.sh", "iorap-native.sh", "customize.sh", "uninstall.sh",
                 "tunables.conf", "fault-around-access.sh", "fault-around.rule",
-                "embed.conf", "sepolicy.rule", "README.md")
+                "embed.conf", "sepolicy.rule", "README.md", "xr-extm-props.sh")
     for name in required:
         check(f"module ships {name}", (module_dir / name).is_file())
 
@@ -2969,7 +2979,7 @@ def test_runtime_tunables_module():
     check("both module.conf versions move together",
           len(_versions) == 2 and _versions[0] == _versions[1], _versions)
     check("module.conf carries the released version",
-          _versions == ["0.83.0", "0.83.0"], _versions)
+          _versions == ["0.84.0", "0.84.0"], _versions)
 
     rule = (module_dir / "sepolicy.rule").read_text(encoding="utf-8")
     rule_statements = [line.strip() for line in rule.splitlines()
@@ -3563,6 +3573,69 @@ def test_runtime_tunables_module():
             r.args, r.returncode,
             r.stdout.decode("utf-8", "replace"),
             r.stderr.decode("utf-8", "replace"))
+
+    xr_harness = r'''
+set -eu
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+export T
+export NVBASE="$T/adb"
+export ABK_SYS_ROOT="$T/sys"
+export ABK_PROC_SWAPS="$T/swaps"
+export ABK_STATE_DIR="$T/state"
+export MODDIR="__MD__"
+mkdir -p "$NVBASE/ksu/bin" "$T/props" "$T/sys/block/zram0"
+getprop() {
+  if [ "$1" = ro.mi.os.version.name ]; then
+    printf '%s\n' "${HYPEROS:-}"
+  elif [ -f "$T/props/live.$1" ]; then
+    cat "$T/props/live.$1"
+  fi
+}
+cat > "$NVBASE/ksu/bin/resetprop" <<'EOF'
+#!/bin/sh
+case "$1" in
+  -P) cat "$T/props/saved.$2" ;;
+  -n) [ "$2" = -p ] || exit 2
+      printf '%s\n' "$4" > "$T/props/live.$3"
+      printf '%s\n' "$4" > "$T/props/saved.$3"
+      printf '%s\n' "$3" >> "$T/changes" ;;
+  *) exit 2 ;;
+esac
+EOF
+chmod +x "$NVBASE/ksu/bin/resetprop"
+. "$MODDIR/xr-extm-props.sh"
+abk_xr_extm_properties
+[ ! -e "$T/changes" ]
+HYPEROS=OS4.0
+printf 'true\n' > "$T/props/live.persist.sys.xring_extm.enable"
+printf 'false\n' > "$T/props/saved.persist.sys.umms.v2"
+printf '0\n' > "$T/props/live.persist.miui.extm.enable"
+abk_xr_extm_properties
+[ "$(cat "$T/props/saved.persist.sys.xring_extm.enable")" = true ]
+[ "$(cat "$T/props/saved.persist.sys.umms.v2")" = true ]
+[ "$(cat "$T/props/saved.persist.miui.extm.enable")" = 1 ]
+abk_xr_extm_properties
+[ "$(wc -l < "$T/changes")" -eq 3 ]
+. "$MODDIR/common.sh"
+. "$MODDIR/zram-policy.sh"
+stop() { exit 17; }
+abk_zram_drop_stale_backing_file() { stop; }
+abk_zram_saved_disksize() { stop; }
+abk_pid_write() { stop; }
+abk_log() { :; }
+printf '0\n' > "$ABK_ZRAM_DIR/zgroup_enable"
+abk_zram_rom_owned
+! abk_zram_need_rewrite
+! abk_zram_need_swap_area
+abk_zram_ensure
+abk_zram_reassert
+abk_zram_takeover
+abk_zram_supervisor_main
+'''.replace("__MD__", module_sh)
+    xr = run_shell(xr_harness)
+    check("XR ExtM persists defaults and never takes over an XR kernel",
+          xr.returncode == 0, (xr.returncode, xr.stdout, xr.stderr))
 
     harness = r'''
 set -u

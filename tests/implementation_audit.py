@@ -85,6 +85,13 @@ def config_gate_scope_problems(source, patched_root):
     return problems
 
 REQUIRED_CONTENT = {
+    "core:zram_comp_size_stats": [
+        "static DEVICE_ATTR_RO(comp_size_stats);",
+        "&dev_attr_comp_size_stats.attr,",
+        "pages_exact_4k:", "pages_3k_to_4k:", "pages_2k_to_3k:", "pages_below_2k:",
+        "atomic64_inc(&zram->stats.comp_size_stats[0]);",
+        "atomic64_inc(&zram->stats.comp_size_stats[3]);",
+    ],
     "core:zram_recompression": [
         "zram_recompress", "recompress_store", "mark_idle",
         "num_active_comps", "zs_lookup_class_index",

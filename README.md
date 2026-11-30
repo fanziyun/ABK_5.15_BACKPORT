@@ -80,7 +80,7 @@ set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_display_fix;after_p
 | 变量 | 作用 |
 |---|---|
 | `ABK_515_DEFCONFIG_ALIGN=1` | 追加 6.6-GKI config 差异（LRU_GEN、BBR、BLK_WBT 等，基线代码已具备） |
-| `ABK_515_DEFCONFIG_ROM=1` | ROM 整合档：启用 `CONFIG_ZRAM_WRITEBACK`（默认关） |
+| `SAIL_515_DEFCONFIG_ROM=1` | ROM 整合档：启用 `CONFIG_ZRAM_WRITEBACK`（默认关；新变量未设置时兼容旧 `ABK_515_DEFCONFIG_ROM`） |
 | `ABK_515_DEFCONFIG_PSI=1` | per-cgroup PSI 档：移除 `cgroup_disable=pressure`（默认关） |
 | `ABK_515_KSU_MODULE=0` | 跳过 KernelSU 模块打包 |
 

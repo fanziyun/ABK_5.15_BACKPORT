@@ -431,7 +431,9 @@ grep -q "abk_cfr_reclaim_reclaimed" "$KERNEL_ROOT/common/mm/memcontrol.c" \
 # (otherwise ZRAM_MULTI_COMP recompression is a silent no-op on every
 # baseline), and the cgroup-v1 reclaim surface must exist for devices whose
 # memory controller is mounted v1 rather than under /sys/fs/cgroup.
-grep -q "abk_recomp_algo" "$KERNEL_ROOT/common/drivers/block/zram/zram_drv.c" \
+grep -q 'DEVICE_ATTR_RO(comp_size_stats)' "$KERNEL_ROOT/common/drivers/block/zram/zram_drv.c" \
+  || fail "HyperOS compression-size stats missing"
+grep -q 'abk_recomp_algo' "$KERNEL_ROOT/common/drivers/block/zram/zram_drv.c" \
   || fail "zram secondary compressor registration missing"
 # The secondary algorithm is zstd and its parameter is read-only (0444): a
 # writable lz4hc default is what let the ROM's userspace daemon lock the

@@ -4,6 +4,10 @@ ABK_ZRAM_DIR="$ABK_SYS_ROOT/block/zram$ABK_ZRAM_DEV"
 ABK_ZRAM_LOCK_PARAM="$ABK_SYS_ROOT/module/zram/parameters/abk_lock_algo"
 ABK_ZRAM_COMP_PARAM="$ABK_SYS_ROOT/module/zram/parameters/abk_comp_algo"
 
+abk_zram_rom_owned() {
+  [ -e "$ABK_ZRAM_DIR/zgroup_enable" ]
+}
+
 abk_zram_present() {
   [ -d "$ABK_ZRAM_DIR" ] && [ -e "$ABK_ZRAM_DIR/disksize" ]
 }
@@ -380,6 +384,10 @@ abk_zram_mount_swap_area() {
 }
 
 abk_zram_takeover() {
+  if abk_zram_rom_owned; then
+    abk_log "XR zram: refusing to replace the ROM's swap device"
+    return 0
+  fi
   if ! abk_zram_present; then
     abk_warn "no $ABK_ZRAM_DIR; nothing to configure"
     return 1
@@ -510,6 +518,7 @@ abk_zram_takeover() {
 }
 
 abk_zram_need_rewrite() {
+  abk_zram_rom_owned && return 1
   abk_zram_algorithms_ok || return 0
   [ "$(abk_zram_initstate)" = "1" ] || return 0
   abk_zram_writeback_wanted && return 0
@@ -517,6 +526,7 @@ abk_zram_need_rewrite() {
 }
 
 abk_zram_need_swap_area() {
+  abk_zram_rom_owned && return 1
   [ "$(abk_zram_initstate)" = "1" ] || return 1
   abk_zram_algorithms_ok || return 1
   abk_zram_writeback_wanted && return 1
@@ -525,6 +535,7 @@ abk_zram_need_swap_area() {
 }
 
 abk_zram_ensure() {
+  abk_zram_rom_owned && return 0
   if ! abk_zram_present; then
     abk_warn "no $ABK_ZRAM_DIR; nothing to configure"
     return 1
@@ -554,6 +565,7 @@ abk_zram_ensure() {
 }
 
 abk_zram_reassert() {
+  abk_zram_rom_owned && return 0
   if abk_zram_present && ! abk_zram_algorithms_ok; then
     abk_warn "algorithms changed behind the module (primary=$(abk_zram_primary) secondary=$(abk_zram_secondary)); re-applying"
   fi
@@ -724,6 +736,7 @@ abk_kcompressd_monitor_tick() {
 }
 
 abk_zram_supervisor_main() {
+  abk_zram_rom_owned && return 0
   abk_pid_write zram "$$"
   _zs_tool="${ABK_RECOMP_TOOL:-$MODDIR/bin/zram_recompress_trigger.sh}"
   _zs_age="$(abk_cfg zram.recomp.idle_age_sec 900)"
