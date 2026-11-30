@@ -4,6 +4,9 @@
 offload）使换出页在写回期间被回收路径放弃，页与其 swap 槽一起滞留在 swap cache**；
 以及本轮落地的三组 graft（Batch 72–74）与伴生模块改动如何把它收敛，附真机数据与复现口径。
 
+这是 `.220` 的历史记录。Batch 81 保留 Batch 73、解除它对 Batch 9-1 分类器的依赖，
+并删除 Batch 74 与对应伴生键，替换为 [HyperOS 原厂接口](dynamic_readahead.md)。
+
 ## 1. 现象
 
 - 设备日常使用后 `SwapCached` 稳态停在 **0.6–1.1 GB**（曾读到 662 MB 的单点），

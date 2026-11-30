@@ -164,6 +164,11 @@ trap 'rm -rf "$WORK"' EXIT
 KERNEL_ROOT="$WORK/root"
 mkdir -p "$KERNEL_ROOT/common" "$KERNEL_ROOT/build/kernel"
 
+dra_mode="${SAIL_515_DYNAMIC_READAHEAD:-y}"
+case "$dra_mode" in
+  m|y) SMOKE_FILES+=(mm/Makefile) ;;
+esac
+
 case "${ABK_515_IORAP2:-n}" in
   m|y) SMOKE_FILES+=(drivers/misc/Kconfig drivers/misc/Makefile) ;;
 esac
@@ -398,13 +403,9 @@ scan_file_defs="$(grep -c "^static void khugepaged_scan_file" "$KERNEL_ROOT/comm
   || fail "expected 2 khugepaged_scan_file() definitions, found $scan_file_defs"
 grep -qE "^CONFIG_ZRAM_MULTI_COMP=y" "$KERNEL_ROOT/common/arch/arm64/configs/gki_defconfig" \
   || fail "defconfig lane did not enable ZRAM_MULTI_COMP"
-# Batch 9-1: dynamic readahead registers both android vendor-hook callbacks.
-grep -q "register_trace_android_vh_ra_tuning_max_page" \
+grep -q 'trace_android_vh_ra_tuning_max_page' \
   "$KERNEL_ROOT/common/mm/readahead.c" \
-  || fail "dynamic readahead max-page hook registration missing"
-grep -q "register_trace_android_vh_tune_mmap_readaround" \
-  "$KERNEL_ROOT/common/mm/readahead.c" \
-  || fail "dynamic readahead readaround hook registration missing"
+  || fail "stock readahead max-page hook missing"
 # The mmap read-around shrink is only reachable if the baseline carries the
 # vendor-hook call site in mm/filemap.c; pin it so a hook-less baseline fails
 # loudly instead of silently no-opping.
@@ -419,9 +420,6 @@ grep -q "trace_android_vh_tune_mmap_readaround" \
 grep -q "if (likely(!PageLocked(page))) {" \
   "$KERNEL_ROOT/common/mm/filemap.c" \
   || fail "mmap_miss concurrent-fault guard missing in mm/filemap.c"
-grep -qE "^CONFIG_ABK_DYNAMIC_READAHEAD=y" \
-  "$KERNEL_ROOT/common/arch/arm64/configs/gki_defconfig" \
-  || fail "defconfig lane did not enable ABK_DYNAMIC_READAHEAD"
 # Batch 10-3: cached freeze reclaim accounting reaches memory.stat.  The
 # freezer side reuses the upstream cgroup notify_frozen trace event, so there
 # is nothing extra to assert there.
@@ -867,12 +865,20 @@ grep -qF "sailboat_swapin_readahead_window" "$KERNEL_ROOT/common/mm/swap_state.c
 grep -qF "sailboat_swapin_readahead_window" "$KERNEL_ROOT/common/mm/internal.h" \
   || fail "swapin readahead window marker missing in mm/internal.h"
 
-MEMORY_C="$KERNEL_ROOT/common/mm/memory.c"
-[ "$(grep -c "sailboat_fault_around_app_policy" "$MEMORY_C")" = "2" ] \
-  || fail "mm/memory.c: fault-around policy marker count != 2"
-grep -A2 "trace_android_vh_should_fault_around(vmf, &should_around);" "$MEMORY_C" \
-  | grep -q "abk_fa_adjust(&should_around);" \
-  || fail "mm/memory.c: abk_fa_adjust() not after the vendor hook"
+grep -qF 'trace_android_vh_should_fault_around(vmf, &should_around);' \
+  "$KERNEL_ROOT/common/mm/memory.c" || fail "stock fault-around hook missing"
+if grep -qE 'abk_dra_|abk_fa_adjust\(' "$KERNEL_ROOT/common/mm/"{readahead,memory}.c; then
+  fail "legacy dynamic readahead policy survived"
+fi
+case "$dra_mode" in
+  m|y)
+    grep -qx "CONFIG_SAIL_DYNAMIC_READAHEAD=$dra_mode" "$DEFCONFIG"
+    cmp "$MODULE_DIR/files/mm/dynamic_readahead.c" "$KERNEL_ROOT/common/mm/dynamic_readahead.c"
+    [ "$(grep -c '+= dynamic_readahead.o' "$KERNEL_ROOT/common/mm/Makefile")" = 1 ]
+    [ "$(grep -c '^bool sail_dra_is_lowmem(void)$' "$KERNEL_ROOT/common/mm/page_alloc.c")" = 1 ]
+    ;;
+  n) [ ! -e "$KERNEL_ROOT/common/mm/dynamic_readahead.c" ] ;;
+esac
 if grep -q "if (!trylock_page(page)) {" "$PAGE_IO"; then
   fail "the superseded trylock-skip survived in the drain"
 fi
@@ -977,6 +983,15 @@ case "${ABK_515_IORAP2:-n}" in
       fi
     done
     for rel in drivers/misc/Kconfig drivers/misc/Makefile; do
+      cmp "$SOURCE_TREE/$rel" "$KERNEL_ROOT/common/$rel"
+    done
+    ;;
+esac
+
+case "$dra_mode" in
+  m|y)
+    [ ! -e "$KERNEL_ROOT/common/mm/dynamic_readahead.c" ] || fail "rollback left dynamic_readahead.c"
+    for rel in mm/Kconfig mm/Makefile mm/page_alloc.c arch/arm64/configs/gki_defconfig; do
       cmp "$SOURCE_TREE/$rel" "$KERNEL_ROOT/common/$rel"
     done
     ;;

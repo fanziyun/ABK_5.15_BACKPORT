@@ -47,6 +47,8 @@ _RA_INCLUDES_NEW = (
     "#include <linux/sched/mm.h>\n"
     "#include <trace/hooks/mm.h>\n"
     "#include <linux/moduleparam.h>\n"
+    "#include <linux/cgroup.h>\n"
+    "#include <linux/sched/rt.h>\n"
     "\n"
     '#include "internal.h"\n'
 )
@@ -81,8 +83,19 @@ bool abk_swapin_shrink_gate(void)
 	if (!swapin_window_background_only)
 		return true;
 
-#ifdef CONFIG_ABK_DYNAMIC_READAHEAD
-	return abk_dra_is_background_task();
+#ifdef CONFIG_CPUSETS
+	{
+		char name[sizeof("background")];
+		struct cgroup *cgrp;
+
+		if (rt_task(current))
+			return false;
+		rcu_read_lock();
+		cgrp = task_css(current, cpuset_cgrp_id)->cgroup;
+		cgroup_name(cgrp, name, sizeof(name));
+		rcu_read_unlock();
+		return !strncmp(name, "background", sizeof(name) - 1);
+	}
 #else
 	return false;
 #endif

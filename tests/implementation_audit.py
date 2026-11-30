@@ -119,14 +119,6 @@ REQUIRED_CONTENT = {
         "offload_all",
         "cpumask_setall(rcu_nocb_mask)",
     ],
-    "core:dynamic_readahead_lowmem": [
-        "config ABK_DYNAMIC_READAHEAD",
-        "register_trace_android_vh_ra_tuning_max_page(",
-        "register_trace_android_vh_tune_mmap_readaround(",
-        "core_initcall(abk_dra_init);",
-        "abk_dra_is_background_task",
-        "ABK stable_515_backport: dynamic readahead (Batch 9-1).",
-    ],
     "core:mi_unfairmem": [
         'proc_mkdir("mi_mem_engine", NULL)',
         'proc_create("scene_tid", 0664, root, &sailboat_unfairmem_scene_ops)',
@@ -681,18 +673,6 @@ REQUIRED_CONTENT = {
         ["mm/swap_state.c", "sailboat_swapin_readahead_window"],
         ["mm/internal.h", "extern unsigned int abk_swapin_window_clamp(unsigned int pages);"],
         ["mm/internal.h", "extern bool abk_swapin_shrink_gate(void);"],
-    ],
-    "core:fault_around_app_policy": [
-        "sailboat_fault_around_app_policy",
-        "\tabk_fa_adjust(&should_around);",
-        "static void abk_fa_adjust(bool *should_around)",
-        "static DEFINE_MUTEX(abk_fa_app_lock);",
-        "return from_kuid(&init_user_ns, current_uid());",
-        "module_param(fault_around_enable, bool, 0644);",
-        "module_param(fault_around_sys_uid, bool, 0644);",
-        "module_param(fault_around_app_only, bool, 0644);",
-        "module_param_cb(fault_around_app, &abk_fa_app_param_ops, NULL, 0644);",
-        "bitmap_zero(abk_fa_app_bitmap, 90000);",
     ],
     "core:vm_kcompressd_swapout": [
         "Sail_kcompd%d",

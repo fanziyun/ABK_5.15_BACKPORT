@@ -3,6 +3,12 @@ File payloads overlaid into the kernel tree by `scripts/stable_backport.sh`.
 Most of this module is a Python graft registry (no file payloads). Whole files
 are overlaid when a new translation unit or a full revert requires it:
 
+- `mm/dynamic_readahead.c` — the native-name HyperOS module. Kbuild must retain
+  `dynamic_readahead.o` so both the module and built-in modes expose the stock
+  sysfs namespace. `scripts/abk_dynamic_readahead_overlay.py` installs the file,
+  Kconfig/Kbuild/defconfig and the narrow watermark helper. The rollback
+  sentinel deletes the new file; the modified originals are restored.
+
 - `drivers/misc/iorap2.c` and `iorap2_v3.h` — the opt-in native HyperOS V3
   collector and its wire ABI. `scripts/abk_iorap2_overlay.py` installs both
   files and updates `drivers/misc/Kconfig`, `drivers/misc/Makefile`, and the

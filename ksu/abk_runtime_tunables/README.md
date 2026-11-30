@@ -238,7 +238,8 @@ keys are reported in logcat (`ABK-Tunables`) and ignored.
 | `vm.reassert_interval_sec` | `60` | seconds between lru_gen re-asserts (min 5); a repair is logged, a quiet tick writes nothing |
 | `thp.mode` | *(empty)* | `always`/`madvise`/`never`; `madvise` is what makes `MADV_COLLAPSE` reachable |
 | *(cpufreq / scheduler keys)* | — | **moved to sailboat addon 2** (`ksu/sailboat_addon_2`): the governor held on every policy, the `abk_sf_*` floor and the `abk_sc_*` cap, with the measured reasons behind v0.16.0's `cap_pct=90` |
-| `readahead.dynamic_readahead` | *(empty)* | `0`/`1` |
+| `readahead.dynamic_readahead` | `1` | Reasserts the stock module `enable` knob at boot and at `vm.reassert_interval_sec`, even when zram recompression is off. `0` is a diagnostic opt-out. HyperOS alone owns the separate `fault_around` UID list. |
+| `readahead.fault_around_permissions` | `1` | On HyperOS with the built-in driver, set the dedicated label and group on `fault_around` only at post-fs-data. `0` opts out. Does not set UID entries. Live relabel support must be verified on the target ROM. |
 | `psi.cgroup` | `keep` | per-cgroup pressure accounting: `keep` (the built-in default, and the shipped value) leaves every group as the kernel set it; `auto` switches off only groups holding no tasks and no memory, which this device measured to be a no-op; `aggressive` switches off everything outside the protect list |
 | `psi.cgroup.protect` | `system` built-in, `system,protect_memcg` shipped | path **prefixes** that keep their accounting -- narrow on purpose, and the shipped value covers this ROM's own memory-daemon groups |
 | `psi.cgroup.interval_sec` | `300` | seconds between passes; a pass only reaches groups that are still on, so a repeat walk writes nothing (min 60) |
@@ -387,7 +388,7 @@ mislabel a whole run. The protocol, and what decides the shipped default, is
   `u:r:ksu:s0` writer), so the file is the source of truth. `report.logcat=0`
   silences only the logcat mirror.
 
-The four supervisors are zram, cfr, psi and lru_gen. Native iorap2 has no watcher: the stock framework starts collection and the stock daemon initiates preread.
+The supervisors are zram, cfr, psi, lru_gen and readahead. Native iorap2 has no watcher: the stock framework starts collection and the stock daemon initiates preread.
 
 Set `iorap.native.enable=1` only with a tested matching driver. The companion uses the existing `PrereadEnable` init rule and never modifies the ROM package. The framework reads the property during initialization, so verify on the following boot as well. To roll back, set the key to `0` and run `action.sh iorap-policy` before disabling the companion or switching kernels. The uninstall hook restores an original `false` recorded by this module; ordinary KernelSU ZIP upgrades copy that rollback record into the staged module. Existing `true` settings are not taken over.
 
@@ -396,8 +397,9 @@ a useful answer to "what is this `sh` doing". Each spawn therefore creates
 `run/<long name> -> /system/bin/sh` once (idempotently) and starts
 `service.sh <arg>` through it: `ps -o NAME` then reads
 `Sailboat_zram_supervisor`, `Sailboat_cfr_supervisor`,
-`Sailboat_psi_supervisor`, and `Sailboat_lrugen_supervisor`. The same process overwrites `/proc/self/comm` with a
-short alias (`Sail_zram`, `Sail_cfr`, `Sail_psi`, `Sail_lrugen`) because comm is a
+`Sailboat_psi_supervisor`, `Sailboat_lrugen_supervisor`, and
+`Sailboat_dra_supervisor`. Each overwrites `/proc/self/comm` with a short alias
+(`Sail_zram`, `Sail_cfr`, `Sail_psi`, `Sail_lrugen`, `Sail_dra`) because comm is a
 15-byte field and cannot hold the long name.
 `$0`, `$@`, the pid files and `pkill -9 -f "service.sh <arg>"` are unaffected --
 the cmdline still carries `service.sh <arg>` -- and a link that cannot be created
@@ -460,7 +462,7 @@ kernel threads follow the same rule in the only form the kernel allows:
   reclaim would have taken up to the 16 MiB quota from each. Run the tool by hand
   with `--list` first; it prints what it would touch and names each group it left
   out.
-* Exactly **two** SELinux rules are shipped (`sepolicy.rule`, submitted at
+* The default SELinux rules (`sepolicy.rule`, submitted at
   post-fs-data): `allow kernel zram_data_file file { read write }` and
   `allow kernel extm_data_file file { read write }` -- one per backing-file
   type, for the kernel-domain writeback path described above. Every sysfs/proc

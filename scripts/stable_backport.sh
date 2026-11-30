@@ -245,6 +245,14 @@ abk_stable_backport_apply_child() {
     --family "$family" ${unsupported_flag:+"$unsupported_flag"}
 }
 
+abk_stable_backport_overlay_dynamic_readahead() {
+  local phase="$1" family
+  family="$(abk_stable_backport_target_family)" || return 0
+  [ "$family" = android13-5.15 ] || return 0
+  "$(abk_python)" "$MODULE_DIR/scripts/abk_dynamic_readahead_overlay.py" "$phase" \
+    "$(abk_stable_backport_common_dir)" "$DEFCONFIG" "${SAIL_515_DYNAMIC_READAHEAD:-y}"
+}
+
 abk_stable_backport_overlay_iorap2() {
   local mode="${ABK_515_IORAP2:-n}" family
   case "$mode" in
@@ -271,7 +279,10 @@ abk_stable_backport_apply_selected() {
         ;;
     esac
     case "$child_id" in
-      stable_backport_core) abk_stable_backport_preflight_core ;;
+      stable_backport_core)
+        abk_stable_backport_preflight_core
+        abk_stable_backport_overlay_dynamic_readahead check
+        ;;
       stable_perf_backport) abk_stable_backport_preflight_perf ;;
       stable_display_fix) abk_stable_backport_preflight_display ;;
     esac
@@ -282,6 +293,7 @@ abk_stable_backport_apply_selected() {
     if [ "$child_id" = "stable_backport_core" ]; then
       abk_stable_backport_overlay_of_address
       abk_stable_backport_overlay_iorap2
+      abk_stable_backport_overlay_dynamic_readahead apply
     fi
     # The moon_kmsg payload is a misc input feature; it rides with the perf
     # child so a per-child invocation still installs it exactly once.
@@ -294,7 +306,10 @@ abk_stable_backport_apply_selected() {
   abk_log "no ABK_MODULE_CHILD_ID set; running all public children in composition order"
   for child_id in $ABK_515_BACKPORT_PUBLIC_CHILDREN; do
     case "$child_id" in
-      stable_backport_core) abk_stable_backport_preflight_core ;;
+      stable_backport_core)
+        abk_stable_backport_preflight_core
+        abk_stable_backport_overlay_dynamic_readahead check
+        ;;
       stable_perf_backport) abk_stable_backport_preflight_perf ;;
       stable_display_fix) abk_stable_backport_preflight_display ;;
     esac
@@ -303,5 +318,6 @@ abk_stable_backport_apply_selected() {
   # Overlay the pre-rework of/address.c once, after the Python children.
   abk_stable_backport_overlay_of_address
   abk_stable_backport_overlay_iorap2
+  abk_stable_backport_overlay_dynamic_readahead apply
   abk_stable_backport_overlay_moon_kmsg
 }

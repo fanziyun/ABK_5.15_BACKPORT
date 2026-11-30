@@ -196,7 +196,7 @@ suite-preference cross-check.
   absent), snapshots through `.abk-orig`, and refuses to write a defconfig
   outside `KERNEL_ROOT` (`report_only` with the reason). `config_enablement`
   turns on the module's own symbols (`ZRAM_TRACK_ENTRY_ACTIME`,
-  `ZRAM_MULTI_COMP`, `ABK_DYNAMIC_READAHEAD`, `RCU_NOCB_CPU_DEFAULT_ALL`)
+  `ZRAM_MULTI_COMP`, `RCU_NOCB_CPU_DEFAULT_ALL`)
   by default; `ABK_515_DEFCONFIG_ALIGN=1` additionally enables
   `LRU_GEN_ENABLED` and aligns the remaining five 6.6-GKI defaults whose 5.15
   code exists. CI's `custom_kernel_options` still owns one-off config input;

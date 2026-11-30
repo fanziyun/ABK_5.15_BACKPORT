@@ -111,6 +111,7 @@ FETCH_FILES=(
   drivers/block/zram/zram_drv.h
   drivers/block/zram/zram_drv.c
   mm/Kconfig
+  mm/Makefile
   mm/readahead.c
   mm/filemap.c
   mm/khugepaged.c
