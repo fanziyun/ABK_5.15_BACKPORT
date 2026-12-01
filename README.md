@@ -67,13 +67,13 @@ Batch 44 起不再支持 `5.15.167 / .178 / .194` 三个发布基线 —— 本�
 填入 `custom_external_modules`（CI 按输入顺序执行，均位于 `after_patch` 阶段）：
 
 ```
-set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_backport_core;after_patch|set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_perf_backport;after_patch|set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_display_fix;after_patch
+set:https://github.com/fanziyun/Sailboat_kernel_5.15.git#stable_backport_core;after_patch|set:https://github.com/fanziyun/Sailboat_kernel_5.15.git#stable_perf_backport;after_patch|set:https://github.com/fanziyun/Sailboat_kernel_5.15.git#stable_display_fix;after_patch
 ```
 
 仅单模块：
 
 ```
-set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_display_fix;after_patch
+set:https://github.com/fanziyun/Sailboat_kernel_5.15.git#stable_display_fix;after_patch
 ```
 ### 2. 可选
 
