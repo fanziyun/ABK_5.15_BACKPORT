@@ -1289,6 +1289,16 @@ MGLRU 压缩触发频率;后台抑制的收益(前台页缓存/IO 带宽保护)�
 载荷为活代码),`config_gate_audit.py` 对该 `.config` 通过(仅已记录的
 DARK_GATES,无本组新增)。
 
+<a id="batch-82"></a>
+
+## Batch 82（HyperOS iorap2 双预读 ABI，v0.84.0，无新增组）
+
+vermeer `OS3.0.307.0.WNKCNXM` 冷启动哔哩哔哩时，原厂 `iorapd` 的 `GET_SIZE` 返回成功，但 daemon 从 `0x108` 读到 0；只读探针确认测试内核将 48,568 字节写到 `0x110`。这版 daemon 因此不发 `GET_RECORD`。旧式记录的文件数 / 首条目在 `0x108` / `0x118`，文件 mtime 按 64 位秒比较；仅补写长度不足以恢复预读。
+
+同一个设备节点按 `GET_SIZE` 的请求布局识别格式，并把格式和 generation 绑定到当前文件描述符。旧式查询返回顺序位图；V3 查询继续使用原有顺序位图或 real-timing 记录，V3 版本号、权限与采集命令不变。V3 顺序记录复用同一份页位图；V3 real-timing 记录为旧客户端另存有界的顺序位图，旧格式分配失败不丢弃 V3。Dex/Render 的 TID 采集报错与预读查询是独立问题，本批不改采集规则。
+
+`.226` 的 1,730 项单测、锚点、内容、回滚和配置审计通过；ARM64 `iorap2.o` 编译通过。主机模拟覆盖两种 V3 输出、旧式两文件位图与 64 位 mtime、精确长度和代际拒绝。`5.15.226-Sailboat-20261201-iorapdual` 已在 vermeer OS3.0.307 启动：桌面首次冷启动哔哩哔哩生成记录；第二次冷启动原厂 `iorapd` 的 `GET_SIZE` 与 `GET_RECORD` 均成功，跟踪到 414 次返回成功的 `fadvise64`，`served` 从 0 增至 1。该调用数不代表物理读盘量或启动提速；OS4 真机回归待验。
+
 <a id="batch-81"></a>
 
 ## Batch 81（HyperOS 原厂 dynamic_readahead，v0.83.0，core 78 → 76 组）
@@ -8411,6 +8421,7 @@ suite 已覆盖的热点路径（fdtable/close_range/pid/slab/hugepage/io_uring/
 
 ## 附录：批次索引、候选、排除记录与禁区清单（原 `plan.md`）
 
+- [x] Batch 82：兼容原厂 `iorapd` 的旧式预读布局，保留 V3，见 [Batch 82](#batch-82)。
 - [x] Batch 81：原厂 `dynamic_readahead` 双产物与 ROM ABI，替换 Batch 9-1/74，见 [Batch 81](#batch-81)。
 
 > 2026-10-22 并入本文件；原 `plan.md` 已清空停用，此后只维护本节。
