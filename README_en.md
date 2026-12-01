@@ -73,13 +73,13 @@ Put this into `custom_external_modules` (CI runs entries in input order, all at
 `after_patch`):
 
 ```
-set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_backport_core;after_patch|set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_perf_backport;after_patch|set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_display_fix;after_patch
+set:https://github.com/fanziyun/Sailboat_kernel_5.15.git#stable_backport_core;after_patch|set:https://github.com/fanziyun/Sailboat_kernel_5.15.git#stable_perf_backport;after_patch|set:https://github.com/fanziyun/Sailboat_kernel_5.15.git#stable_display_fix;after_patch
 ```
 
 Single child only:
 
 ```
-set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_display_fix;after_patch
+set:https://github.com/fanziyun/Sailboat_kernel_5.15.git#stable_display_fix;after_patch
 ```
 
 ### 2. Optional
