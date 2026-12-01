@@ -56,6 +56,18 @@ vermeer 已从 `boot_a` 启动 XR85（`5.15.226-Sailboat-202611302142-xr85`，CN
 
 前台访问 12/12 个配对缩短；计入预读的耗时后 11/12 个配对缩短。此前 XR83 同负载的中位数分别为 13.77 / 193.55 / 78.23 / 90.68 ms；两轮都支持该匿名负载下预读缩短前台缺页等待，但跨轮差异不能直接归因于某一个改动。这组结果不是普通回写内核对照，也不是应用冷启动或整机收益。未清空系统页缓存，未度量物理 UFS I/O、CPU 或前台竞争。
 
+### 普通回写与 XR 分组回写 A/B
+
+新增 [A/B trial](../tests/xr_zram_ab_trial.sh)、[2 MiB worker](../tests/xr_zram_ab_worker.c)、[主机 runner](../tests/xr_zram_ab_bench.sh) 和 [报告脚本](../tests/xr_zram_ab_report.py)。对照使用同一 XR85 内核、相同 15934226432 字节 `disksize`、16 MiB loop backing 和 `lz4kd`；两组各映射 2 MiB 匿名区，测量前清页缓存，回写后再清一次。普通模式执行 `idle=all` + `writeback=idle`，XR 模式执行分组同步 `swapout=100 1`。每轮检查 zram0 使用量变化、zram1 `mem_limit` 和残留页；`swapoff` 或设备移除失败时保留 backing，不强行 detach。
+
+| XR85 A/B 测量项 | 普通回写 | XR 分组回写 |
+|---|---:|---:|
+| 回写中位数 | 360.584 ms | **244.251 ms** |
+| 按需访问中位数 | **80.832 ms** | 88.128 ms |
+| 总耗时中位数 | 437.645 ms | **340.902 ms** |
+
+12/12 对页数匹配（普通 1025 页，XR 1024 页，差 1 个控制页）。XR 回写和总耗时均 12/12 配对更快；按需访问普通模式 7/12 更快、XR 5/12 更快。中位数配对差为回写 -127.653 ms、总耗时 -118.302 ms、按需访问 +4.872 ms。该结果只覆盖隔离 zram1 的冷缓存同步回写负载，不代表应用冷启动或整机收益。
+
 ### 尚待覆盖
 
-XR85 已覆盖双组 reclaim、同步/批量 swapout、swapin、quota、内容校验、六字段格式、停止位 1/2/3、后台独立写回、预读/按需 fault 分离及二次压缩拒绝。尚需覆盖父/子/孙和 A/B 统计范围、同值页、分组页数随回写/读回变动、reset 与 offline、在途 I/O 安全完成且下一请求可用、低 watermark 跳过、fault 后跳过一轮、停止后不重排队，以及同一组不会连续超预算写入。provisioning 主机测试已覆盖私有目录缺失/权限错误、SELinux 标签错误、附着后拒绝、owner 状态和 reset 未完成；真机仍需验证 init 的目录/标签及实际 ROM 调用域。ROM 冷启动应验证首次探测和 SELinux，不能只看节点存在。性能对照固定 ROM、LZ4KD/Zstd、zram 大小、后备设备和写入预算，只比较普通回写与分组回写；记录应用恢复 p50/p95、CPU、PSI 和 UFS 写入量。
+XR85 已覆盖双组 reclaim、同步/批量 swapout、swapin、quota、内容校验、六字段格式、停止位 1/2/3、后台独立写回、预读/按需 fault 分离及二次压缩拒绝。尚需覆盖父/子/孙和 A/B 统计范围、同值页、分组页数随回写/读回变动、reset 与 offline、在途 I/O 安全完成且下一请求可用、低 watermark 跳过、fault 后跳过一轮、停止后不重排队，以及同一组不会连续超预算写入。provisioning 主机测试已覆盖私有目录缺失/权限错误、SELinux 标签错误、附着后拒绝、owner 状态和 reset 未完成；真机仍需验证 init 的目录/标签及实际 ROM 调用域。ROM 冷启动应验证首次探测和 SELinux，不能只看节点存在。隔离普通/XR A/B 已覆盖冷缓存同步回写；整机性能对照仍需固定 ROM、LZ4KD/Zstd、zram 大小、后备设备和写入预算，记录应用恢复 p50/p95、CPU、PSI 和 UFS 写入量。

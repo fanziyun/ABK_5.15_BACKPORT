@@ -1299,6 +1299,8 @@ DARK_GATES,无本组新增)。
 - 增加默认关闭的 `xswapd.enable` / `interval` / `budget` 延迟工作后台档，独立于 `umrenable`。低 watermark 时整轮跳过；按组可回收匿名页达到预算且没有新增 demand fault 时，执行有页数上限的定向回收和同步分组回写。它不是原厂 score、动态水位或后台 swapin 策略的复刻，也不能与原厂 daemon 并存；SmartCache、NodeCache 和 XRing 硬件仍未实现。XR85 真机确认 `umrenable=0` 时后台独立写回 256 页；低 watermark 避让和长时间资源曲线尚未验证。
 - XR 所有权优先于 ABK 二次压缩：同步/异步重压缩入口及底层 `zram_recompress()` 在 XR 设备上返回 `-EOPNOTSUPP`，普通设备不受影响；异步已排队任务同样被底层拒绝。三处保护通过锚点、内容、回滚和三档 ARM64 编译。修正单元测试的只读分区正则，避免把 `/data/vendor` 误判为只读 `/vendor`。provisioning 同时发布带 `boot_id` 的 `owner` 状态：成功为 `xr`，只有未附着或 reset 确认排空才写 `fallback`，供伴侣执行同启动周期的显式回退接管。剩余组件的样本函数、5.15 生命周期差异和独立验收门槛见 [XR 内存套件核查](docs/survey_xr_memory_suite.md)。
 
+- 新增普通回写与 XR 分组回写的隔离 A/B 基准：[trial](../tests/xr_zram_ab_trial.sh)、[worker](../tests/xr_zram_ab_worker.c)、[runner](../tests/xr_zram_ab_bench.sh) 和 [report](../tests/xr_zram_ab_report.py)。同一 XR85 内核、相同 disksize/backing/lz4kd，两组各 2 MiB，测量前后清页缓存；普通模式使用 `idle=all` + `writeback=idle`，XR 使用分组同步 `swapout=100 1`。12/12 对页数匹配，XR 回写中位数 244.251 ms 对普通 360.584 ms，总耗时 340.902 ms 对 437.645 ms，回写与总耗时均 12/12 配对更快；按需访问普通模式 7/12 更快。测试检查 zram0 使用量变化、zram1 `mem_limit` 和残留页，失败时不强拆 backing。该结果只覆盖隔离冷缓存负载，不代表应用或整机收益。
+
 <a id="batch-82"></a>
 
 ## Batch 82（HyperOS zram 统计与原厂所有权，v0.84.0，core 76 → 77 组）
@@ -8430,7 +8432,7 @@ suite 已覆盖的热点路径（fdtable/close_range/pid/slab/hugepage/io_uring/
 
 ## 附录：批次索引、候选、排除记录与禁区清单（原 `plan.md`）
 
-- [~] Batch 83：XR 分组换页与安全 backing，静态门禁和独立 zram 真机 I/O 已通过，原厂自动接入与性能对照待验证，见 [Batch 83](#batch-83)。
+- [~] Batch 83：XR 分组换页与安全 backing，静态门禁、独立 zram 真机 I/O 和普通/XR A/B 已通过，原厂自动接入与整机性能待验证，见 [Batch 83](#batch-83)。
 - [x] Batch 82：原厂 zram 诊断、伴侣 ExtM 持久属性和 XR 所有权保护，见 [Batch 82](#batch-82)。
 - [x] Batch 81：原厂 `dynamic_readahead` 双产物与 ROM ABI，替换 Batch 9-1/74，见 [Batch 81](#batch-81)。
 
