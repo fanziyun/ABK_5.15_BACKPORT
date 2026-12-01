@@ -254,7 +254,7 @@ abk_stable_backport_overlay_dynamic_readahead() {
 }
 
 abk_stable_backport_overlay_iorap2() {
-  local mode="${ABK_515_IORAP2:-n}" family
+  local mode="${ABK_515_IORAP2:-y}" family
   case "$mode" in
     n) return 0 ;;
     m|y) ;;

@@ -11,7 +11,7 @@ abk_iorap2_ready() {
 }
 
 abk_iorap2_prepare() {
-  [ "$(abk_cfg iorap.native.enable 0)" = 1 ] || return 0
+  [ "$(abk_cfg iorap.native.enable 1)" = 1 ] || return 0
   abk_iorap2_ready || return 1
   case "$(ls -Zd /dev/iorap_dev 2>/dev/null)" in
     *'u:object_r:lb_device:s0 '*) ;;
@@ -35,11 +35,12 @@ abk_iorap2_restore() {
 }
 
 abk_iorap2_apply() {
-  if [ "$(abk_cfg iorap.native.enable 0)" != 1 ]; then
+  if [ "$(abk_cfg iorap.native.enable 1)" != 1 ]; then
     abk_iorap2_restore
     return $?
   fi
   if ! abk_iorap2_prepare; then
+    [ "${1:-}" != early ] || return 1
     abk_warn 'iorap2: native V3 device not ready; not enabling PrereadEnable'
     abk_iorap2_restore
     return 1
