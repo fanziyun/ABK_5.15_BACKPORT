@@ -1289,6 +1289,14 @@ MGLRU 压缩触发频率;后台抑制的收益(前台页缓存/IO 带宽保护)�
 载荷为活代码),`config_gate_audit.py` 对该 `.config` 通过(仅已记录的
 DARK_GATES,无本组新增)。
 
+<a id="batch-83"></a>
+
+## Batch 83（原厂 HyperOS 三项移植的默认配置，v0.85.0，无新增组）
+
+IORAP2 在支持的 `android13-5.15` core 注入中默认内建；`ABK_515_IORAP2=n` 关闭，`m` 保留为匹配内核的测试档。伴生模块 v0.27.0 默认开启 `iorap.native.enable`，在核对 vermeer、版本、设备节点和 ROM 标签后于 `post-fs-data` 尝试开启原厂 `PrereadEnable`；节点尚未就绪时不在早期回写开关，后续由 `service.sh` 复核。显式 `0` 与已有原厂开关回滚规则保留。旧式与 V3 预读协议不变。
+
+UnfairMemory 原本就随 core 移植，场景仍由 ROM 下发；动态预读原本就默认内建，伴生 `enable` 和 `fault_around` 节点权限修复也已默认开启，不替 ROM 写入 UID 列表。
+
 <a id="batch-82"></a>
 
 ## Batch 82（HyperOS iorap2 双预读 ABI，v0.84.0，无新增组）
@@ -8421,6 +8429,7 @@ suite 已覆盖的热点路径（fdtable/close_range/pid/slab/hugepage/io_uring/
 
 ## 附录：批次索引、候选、排除记录与禁区清单（原 `plan.md`）
 
+- [x] Batch 83：原厂三项移植的默认配置，见 [Batch 83](#batch-83)。
 - [x] Batch 82：兼容原厂 `iorapd` 的旧式预读布局，保留 V3，见 [Batch 82](#batch-82)。
 - [x] Batch 81：原厂 `dynamic_readahead` 双产物与 ROM ABI，替换 Batch 9-1/74，见 [Batch 81](#batch-81)。
 

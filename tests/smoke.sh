@@ -169,7 +169,7 @@ case "$dra_mode" in
   m|y) SMOKE_FILES+=(mm/Makefile) ;;
 esac
 
-case "${ABK_515_IORAP2:-n}" in
+case "${ABK_515_IORAP2:-y}" in
   m|y) SMOKE_FILES+=(drivers/misc/Kconfig drivers/misc/Makefile) ;;
 esac
 
@@ -224,6 +224,21 @@ tail -2 "$WORK/pass2.log"
 
 echo "== assertions =="
 fail() { echo "FAIL: $*" >&2; exit 1; }
+
+iorap_mode="${ABK_515_IORAP2:-y}"
+case "$iorap_mode" in
+  m|y)
+    grep -qx "CONFIG_SAILBOAT_IORAP2=$iorap_mode" "$DEFCONFIG" \
+      || fail "IORAP2 does not match mode $iorap_mode"
+    for rel in drivers/misc/iorap2.c drivers/misc/iorap2_v3.h; do
+      cmp "$MODULE_DIR/files/$rel" "$KERNEL_ROOT/common/$rel"
+    done
+    ;;
+  n)
+    [ ! -e "$KERNEL_ROOT/common/drivers/misc/iorap2.c" ] \
+      || fail "IORAP2 was installed despite opt-out"
+    ;;
+esac
 
 # The per-child JSON assertions below are the authoritative degradation gate:
 # they compare the exact status summaries against sublevel_matrix (whose
@@ -974,7 +989,7 @@ if git -C "$SOURCE_TREE" rev-parse >/dev/null 2>&1 \
   echo "rollback verified byte-identical for drivers/input/Makefile"
 fi
 
-case "${ABK_515_IORAP2:-n}" in
+case "${ABK_515_IORAP2:-y}" in
   m|y)
     for rel in drivers/misc/iorap2.c drivers/misc/iorap2_v3.h; do
       if [ -e "$KERNEL_ROOT/common/$rel" ]; then

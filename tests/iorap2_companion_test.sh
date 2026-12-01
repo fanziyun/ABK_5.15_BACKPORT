@@ -10,7 +10,7 @@ ready=1
 value=false
 writes=0
 
-abk_cfg() { printf '%s\n' "$want"; }
+abk_cfg() { printf '%s\n' "${want:-$2}"; }
 abk_read() { local text; IFS= read -r text < "$1" || :; printf '%s\n' "$text"; }
 abk_log() { :; }
 abk_warn() { :; }
@@ -39,14 +39,20 @@ value=unknown
 if abk_iorap2_apply; then exit 1; fi
 [ "$writes" = 0 ]
 [ ! -e "$state" ]
+grep -qx 'iorap.native.enable=1' "$ROOT/ksu/abk_runtime_tunables/tunables.conf"
 value=false
-abk_iorap2_apply
+unset want
+abk_iorap2_apply early
 [ "$writes" = 1 ]
 [ "$value" = true ]
 [ "$(abk_read "$state")" = false ]
 abk_iorap2_apply
 [ "$writes" = 1 ]
 ready=0
+if abk_iorap2_apply early; then exit 1; fi
+[ "$writes" = 1 ]
+[ "$value" = true ]
+[ "$(abk_read "$state")" = false ]
 if abk_iorap2_apply; then exit 1; fi
 [ "$writes" = 2 ]
 [ "$value" = false ]
