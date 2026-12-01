@@ -78,13 +78,37 @@ def config_gate_scope_problems(source, patched_root):
                 for gate, needles in gates:
                     if not any(needle in line for needle in needles):
                         continue
-                    if not any(gate in cond for cond in regions[j]):
+                    guards = (gate,)
+                    if gate == "CONFIG_ZRAM_WRITEBACK":
+                        guards += ("CONFIG_ZRAM_XR_GROUP",)
+                    if not any(g in cond for g in guards for cond in regions[j]):
                         problems.append(
                             f"{rel}:{j + 1}: uses a {gate}-gated symbol "
                             f"outside the gate: {line.strip()[:90]}")
     return problems
 
 REQUIRED_CONTENT = {
+    "core:xr_zram_group_writeback": [
+        "static DEVICE_ATTR_RW(zgroup_enable);", "sailboat_xr_loop_pin(",
+        '"xswapd.reclaim"', '"xswapd.swapout"', '"xswapd.swapin"',
+        '"xswapd.quota"', '"xswapd.umrenable"', "page_memcg_rcu(page)",
+        "sailboat_xr_matches(zram, cand, serial)", "sailboat_xr_move_slot(zram, index, false)",
+        "refcount_dec_and_test(&zram->sailboat_xr_refs[blk_idx])",
+        '"mctrl.stat"', '"xswapd.stop_swap"', "atomic_fetch_andnot(bit,",
+        "if (value > 3)", "sailboat_xr_stats_snapshot(css, &comp, &wb, &faults);",
+        "sailboat_xr_stats_release(css);", "css_tryget_online(&memcg->css)",
+        "group->same", "WORKINGSET_REFAULT_FILE",
+        '"xswapd.enable"', '"xswapd.interval"', '"xswapd.budget"',
+        "stats->ram_pages - stats->same_pages >= budget",
+        "stats->faults != stats->daemon_faults",
+        "zone_page_state(zone, NR_FREE_PAGES) < low_wmark_pages(zone)",
+        "MEMCG_RECLAIM_PROACTIVE | MEMCG_RECLAIM_MAY_SWAP",
+        "sailboat_xr_daemon_io(&memcg->css, budget)",
+        "cancel_delayed_work_sync(&sailboat_xr_daemon_work)",
+        "return sailboat_xr_memcg_io_internal(css, false, true, 100, limit, false);",
+        "if (READ_ONCE(zram->sailboat_xr_enabled))\n\t\treturn -EOPNOTSUPP;",
+        "\tint ret;\n\n#ifdef CONFIG_ZRAM_XR_GROUP\n\tif (READ_ONCE(zram->sailboat_xr_enabled))\n\t\treturn -EOPNOTSUPP;",
+    ],
     "core:zram_comp_size_stats": [
         "static DEVICE_ATTR_RO(comp_size_stats);",
         "&dev_attr_comp_size_stats.attr,",

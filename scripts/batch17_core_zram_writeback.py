@@ -1147,6 +1147,10 @@ def _compressed_apply(ctx):
         header = ctx.read(ZRAM_H)
     except FileNotFoundError:
         return "blocked_by_shape", f"{ZRAM_C}/{ZRAM_H}: file absent"
+    if ("static int sailboat_xr_bvec_read(" in text
+            and "static int abk_zram_read_compressed_bdev(" in text
+            and "static DEVICE_ATTR_RW(compressed_writeback);" in text):
+        return "already_present", "compressed writeback composed with XR group readback"
     if "bool wb_compressed;" not in header:
         return "blocked_by_shape", ("zram->wb_compressed is absent: "
                                     "zram_writeback_batching must apply first")

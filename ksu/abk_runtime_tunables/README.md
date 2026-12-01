@@ -43,7 +43,7 @@ HyperOS port):
 
 ## HyperOS XR ExtM properties
 
-On HyperOS, installation and `post-fs-data` persist `persist.sys.xring_extm.enable=true`, `persist.sys.umms.v2=true`, and `persist.miui.extm.enable=1`. The values are kept across reboots (and are not reset on companion removal). These properties do not add kernel writeback support. If the zram driver exposes `zgroup_enable`, the companion leaves its compression, swap, capacity and backing configuration to the ROM even while the node reads `0`.
+On HyperOS, installation and `post-fs-data` persist `persist.sys.xring_extm.enable=true`, `persist.sys.umms.v2=true`, and `persist.miui.extm.enable=1`. The values are kept across reboots (and are not reset on companion removal). These properties do not add kernel writeback support. If the zram driver exposes `zgroup_enable`, the companion leaves its compression, swap, capacity and backing configuration to the ROM even while the node reads `0`. The experimental XR tier requires [early ROM provisioning](../../docs/xr_zram.md); the companion does not create the XR backing loop.
 
 ## The fixed policy (and why you cannot change it)
 

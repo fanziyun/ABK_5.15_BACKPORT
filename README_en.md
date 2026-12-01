@@ -88,6 +88,7 @@ set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_display_fix;after_p
 |---|---|
 | `ABK_515_DEFCONFIG_ALIGN=1` | adds the 6.6-GKI config deltas (LRU_GEN, BBR, BLK_WBT, …) whose 5.15 code already exists |
 | `SAIL_515_DEFCONFIG_ROM=1` | ROM-integration tier: enables `CONFIG_ZRAM_WRITEBACK` (off by default; legacy `ABK_515_DEFCONFIG_ROM` is used only if unset) |
+| `SAIL_515_XR_ZRAM=1` | [Experimental XR grouped writeback](docs/xr_zram.md) with built-in zram and legacy memcg controls; requires ROM backing provisioning changes |
 | `ABK_515_DEFCONFIG_PSI=1` | per-cgroup PSI tier: drops `cgroup_disable=pressure` (off by default) |
 | `ABK_515_KSU_MODULE=0` | skip packing the KernelSU module |
 

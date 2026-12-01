@@ -3,9 +3,32 @@
 ABK_ZRAM_DIR="$ABK_SYS_ROOT/block/zram$ABK_ZRAM_DEV"
 ABK_ZRAM_LOCK_PARAM="$ABK_SYS_ROOT/module/zram/parameters/abk_lock_algo"
 ABK_ZRAM_COMP_PARAM="$ABK_SYS_ROOT/module/zram/parameters/abk_comp_algo"
+ABK_XR_OWNER_FILE="${ABK_XR_OWNER_FILE:-/data/vendor/sailboat_xr_extm/owner}"
+ABK_XR_BOOT_ID_FILE="${ABK_XR_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}"
+
+abk_xr_owner_state() {
+  [ -r "$ABK_XR_OWNER_FILE" ] && [ -r "$ABK_XR_BOOT_ID_FILE" ] || return 2
+  _xos_boot= _xos_state= _xos_extra=
+  read -r _xos_boot _xos_state _xos_extra < "$ABK_XR_OWNER_FILE" || return 2
+  [ -n "$_xos_extra" ] && return 2
+  _xos_current="$(cat "$ABK_XR_BOOT_ID_FILE" 2>/dev/null)" || return 2
+  [ -n "$_xos_current" ] && [ "$_xos_boot" = "$_xos_current" ] || return 2
+  case "$_xos_state" in
+    xr) return 0 ;;
+    fallback) return 1 ;;
+    *) return 2 ;;
+  esac
+}
 
 abk_zram_rom_owned() {
-  [ -e "$ABK_ZRAM_DIR/zgroup_enable" ]
+  [ -e "$ABK_ZRAM_DIR/zgroup_enable" ] || return 1
+  [ "$(abk_read "$ABK_ZRAM_DIR/zgroup_enable" 2>/dev/null | tr -d ' \n')" = 1 ] && return 0
+  if abk_xr_owner_state; then
+    return 0
+  else
+    [ "$?" -eq 1 ] && return 1
+  fi
+  return 0
 }
 
 abk_zram_present() {
@@ -294,6 +317,13 @@ abk_zram_algorithms_ok() {
     return 1
   fi
   return 0
+}
+
+abk_zram_secondary_ready() {
+  abk_zram_rom_owned && return 1
+  abk_zram_algorithms_ok || return 1
+  [ "$(abk_zram_initstate)" = 1 ] || return 1
+  abk_zram_swap_on
 }
 
 abk_zram_kernel_locked() {
@@ -736,7 +766,10 @@ abk_kcompressd_monitor_tick() {
 }
 
 abk_zram_supervisor_main() {
-  abk_zram_rom_owned && return 0
+  if abk_zram_rom_owned; then
+    [ "${ABK_ZRAM_WATCH_FALLBACK:-0}" = 1 ] || return 0
+    abk_log "XR zram: watching for an explicit same-boot fallback handoff"
+  fi
   abk_pid_write zram "$$"
   _zs_tool="${ABK_RECOMP_TOOL:-$MODDIR/bin/zram_recompress_trigger.sh}"
   _zs_age="$(abk_cfg zram.recomp.idle_age_sec 900)"
@@ -802,6 +835,10 @@ abk_zram_supervisor_main() {
   _zs_mark_tick="$_zs_per_mark"
   _zs_mark_arg=""
   while :; do
+    if abk_zram_rom_owned; then
+      sleep "$_zs_reassert"
+      continue
+    fi
     abk_zram_reassert || true
 
     _zs_kcd_tick=$(( _zs_kcd_tick + 1 ))

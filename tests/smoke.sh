@@ -78,6 +78,8 @@ SMOKE_FILES=(
   init/main.c
   net/core/sock.c
   block/blk-mq.c
+  drivers/block/loop.c
+  drivers/block/loop.h
   drivers/block/zram/Kconfig
   drivers/block/zram/zram_drv.h
   drivers/block/zram/zram_drv.c
@@ -433,6 +435,12 @@ grep -q "abk_cfr_reclaim_reclaimed" "$KERNEL_ROOT/common/mm/memcontrol.c" \
 # memory controller is mounted v1 rather than under /sys/fs/cgroup.
 grep -q 'DEVICE_ATTR_RO(comp_size_stats)' "$KERNEL_ROOT/common/drivers/block/zram/zram_drv.c" \
   || fail "HyperOS compression-size stats missing"
+grep -q 'static DEVICE_ATTR_RW(zgroup_enable)' "$KERNEL_ROOT/common/drivers/block/zram/zram_drv.c" \
+  || fail "XR zram group enable attribute missing"
+grep -q '"xswapd.swapout"' "$KERNEL_ROOT/common/mm/memcontrol.c" \
+  || fail "XR memcg v1 writeback control missing"
+grep -q 'sailboat_xr_loop_pin' "$KERNEL_ROOT/common/drivers/block/loop.c" \
+  || fail "XR zram loop pin missing"
 grep -q 'abk_recomp_algo' "$KERNEL_ROOT/common/drivers/block/zram/zram_drv.c" \
   || fail "zram secondary compressor registration missing"
 # The secondary algorithm is zstd and its parameter is read-only (0444): a

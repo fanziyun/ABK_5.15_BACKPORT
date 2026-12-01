@@ -65,6 +65,8 @@ AUDIT_FILES = [
     "init/main.c",
     "net/core/sock.c",
     "block/blk-mq.c",
+    "drivers/block/loop.c",
+    "drivers/block/loop.h",
     "drivers/block/zram/Kconfig",
     "drivers/block/zram/zram_drv.h",
     "drivers/block/zram/zram_drv.c",

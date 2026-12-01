@@ -81,6 +81,7 @@ set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_display_fix;after_p
 |---|---|
 | `ABK_515_DEFCONFIG_ALIGN=1` | 追加 6.6-GKI config 差异（LRU_GEN、BBR、BLK_WBT 等，基线代码已具备） |
 | `SAIL_515_DEFCONFIG_ROM=1` | ROM 整合档：启用 `CONFIG_ZRAM_WRITEBACK`（默认关；新变量未设置时兼容旧 `ABK_515_DEFCONFIG_ROM`） |
+| `SAIL_515_XR_ZRAM=1` | [实验性 XR 分组回写](docs/xr_zram.md)：内建 zram 并接通 UMMS v1 节点；需适配 ROM backing 初始化 |
 | `ABK_515_DEFCONFIG_PSI=1` | per-cgroup PSI 档：移除 `cgroup_disable=pressure`（默认关） |
 | `ABK_515_KSU_MODULE=0` | 跳过 KernelSU 模块打包 |
 

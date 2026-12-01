@@ -1964,7 +1964,8 @@ def test_config_tiers():
     import os
 
     ENV_NAMES = ("ABK_515_DEFCONFIG_ALIGN", "ABK_515_DEFCONFIG_ROM",
-                 "SAIL_515_DEFCONFIG_ROM", "ABK_515_DEFCONFIG_PSI")
+                 "SAIL_515_DEFCONFIG_ROM", "ABK_515_DEFCONFIG_PSI",
+                 "SAIL_515_XR_ZRAM")
 
     def enabled(env_name, psi_status="applied", psi_detail="probe-drop", *, env=None):
         saved = {k: os.environ.get(k) for k in ENV_NAMES}
@@ -2010,6 +2011,26 @@ def test_config_tiers():
     check("ROM tier prefers SAIL over ABK and retains a fallback",
           legacy_rom == preferred_rom == rom and "ZRAM_WRITEBACK" not in disabled_rom,
           (legacy_rom, preferred_rom, disabled_rom))
+    _s, _d, xr, _c = enabled("SAIL_515_XR_ZRAM")
+    check("XR opts into built-in zram, loop-backed writeback and group control",
+          all(xr.get(symbol) == "y" for symbol in
+              ("ZRAM", "ZSMALLOC", "ZRAM_WRITEBACK", "ZRAM_XR_GROUP"))
+          and "ZRAM_XR_GROUP" not in rom and "ZRAM_XR_GROUP" not in plain, xr)
+    if shutil.which(os.environ.get("CC", "clang")):
+        policy = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("xr_zram_policy_test.py"))],
+            text=True, capture_output=True)
+        check("XR UMMS parser, cancellation and stat host fixture passes",
+              policy.returncode == 0, policy.stdout + policy.stderr)
+    else:
+        check("XR host fixture compiler is available",
+              os.name != "posix", "set CC to a Clang-compatible host compiler")
+    if os.name == "posix":
+        provision = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("xr_zram_provision_test.py"))],
+            text=True, capture_output=True)
+        check("XR provisioning rejects unsafe setup and rolls back attachment",
+              provision.returncode == 0, provision.stdout + provision.stderr)
     psi_status, psi_detail, psi, psi_cmd = enabled("ABK_515_DEFCONFIG_PSI")
 
     check("module-owned tier enables the module's own symbols",
@@ -2136,6 +2157,7 @@ def test_introduced_kconfig_tiers():
         "module": dict(core._MODULE_CONFIGS),
         "align": dict(core._ALIGN_CONFIGS),
         "rom": dict(core._ROM_CONFIGS),
+        "xr": dict(core._XR_CONFIGS),
     }
 
     for symbol, tier in sorted(core._INTRODUCED_KCONFIG.items()):
@@ -2979,7 +3001,7 @@ def test_runtime_tunables_module():
     check("both module.conf versions move together",
           len(_versions) == 2 and _versions[0] == _versions[1], _versions)
     check("module.conf carries the released version",
-          _versions == ["0.84.0", "0.84.0"], _versions)
+          _versions == ["0.85.0", "0.85.0"], _versions)
 
     rule = (module_dir / "sepolicy.rule").read_text(encoding="utf-8")
     rule_statements = [line.strip() for line in rule.splitlines()
@@ -3242,7 +3264,7 @@ def test_runtime_tunables_module():
               key in common_sh
               and re.search(r"(?m)^\s*" + re.escape(key) + r"=", tunables) is not None)
 
-    ro_path = re.compile(r"/(?:vendor|odm|product)\b|(?<!/devices)/system\b")
+    ro_path = re.compile(r"(?<!/data)/(?:vendor|odm|product)\b|(?<!/devices)/system\b")
     # The one legal mention is the ABK_SHELL default (an exec target, never a write);
     # it is removed before the scan and then pinned exactly, below.
     ro_refs = []
