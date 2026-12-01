@@ -9,8 +9,8 @@ are overlaid when a new translation unit or a full revert requires it:
   Kconfig/Kbuild/defconfig and the narrow watermark helper. The rollback
   sentinel deletes the new file; the modified originals are restored.
 
-- `drivers/misc/iorap2.c` and `iorap2_v3.h` — the opt-in native HyperOS V3
-  collector and its wire ABI. `scripts/abk_iorap2_overlay.py` installs both
+- `drivers/misc/iorap2.c` and `iorap2_v3.h` — the opt-in native HyperOS
+  collector and its V3 and legacy preread ABIs. `scripts/abk_iorap2_overlay.py` installs both
   files and updates `drivers/misc/Kconfig`, `drivers/misc/Makefile`, and the
   in-tree defconfig. `ABK_515_IORAP2=m` builds a matching-kernel test module;
   `ABK_515_IORAP2=y` builds it in. The rollback sentinel deletes the two new

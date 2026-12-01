@@ -40,6 +40,10 @@ static_assert(IORAP2_SIZE_BYTES == 0x118);
 static_assert(sizeof(struct iorap2_v3_query) == 0x130);
 static_assert(offsetof(struct iorap2_v3_seq_file, bitmap) == 0x128);
 static_assert(sizeof(struct iorap2_v3_range) == 0xc);
+static_assert(sizeof(struct iorap2_legacy_key) == 0x108);
+static_assert(sizeof(struct iorap2_legacy_size) == 0x110);
+static_assert(sizeof(struct iorap2_legacy_record) == 0x118);
+static_assert(sizeof(struct iorap2_legacy_seq_file) == sizeof(struct iorap2_v3_seq_file));
 
 struct iorap2_key {
 	kuid_t uid;
@@ -52,6 +56,7 @@ struct iorap2_source {
 	time64_t mtime;
 	u32 end_page;
 	u32 seq_offset;
+	u32 legacy_offset;
 	int wire_index;
 };
 
@@ -71,14 +76,22 @@ struct iorap2_capture {
 	struct iorap2_event events[IORAP2_EVENTS];
 };
 
+struct iorap2_legacy {
+	size_t size;
+	struct iorap2_legacy_record *wire;
+	time64_t *mtimes;
+};
+
 struct iorap2_record {
 	u64 generation;
 	size_t size;
 	struct iorap2_v3_query *wire;
+	struct iorap2_legacy legacy;
 };
 
 struct iorap2_client {
 	u64 generation;
+	bool legacy;
 };
 
 static void iorap2_expire_captures(struct work_struct *work);
@@ -282,8 +295,26 @@ static struct iorap2_record *iorap2_find_record(kuid_t uid, const char *package)
 	return NULL;
 }
 
+static void iorap2_free_record(struct iorap2_record *record)
+{
+	kvfree(record->wire);
+	kvfree(record->legacy.wire);
+	kfree(record->legacy.mtimes);
+	memset(record, 0, sizeof(*record));
+}
+
+static void iorap2_legacy_header(struct iorap2_legacy_record *wire, size_t size,
+				 const struct iorap2_v3_query *v3)
+{
+	wire->key.uid = v3->uid;
+	strscpy(wire->key.package, v3->package, sizeof(wire->key.package));
+	wire->total_bytes = cpu_to_le64(size);
+	wire->file_count = v3->file_count;
+}
+
 static void iorap2_publish(struct iorap2_capture *capture,
-			   struct iorap2_v3_query *wire, size_t size)
+			   struct iorap2_v3_query *wire, size_t size,
+			   struct iorap2_legacy legacy)
 {
 	struct iorap2_record *record, *victim = &iorap2_records[0];
 	unsigned int i;
@@ -301,9 +332,10 @@ static void iorap2_publish(struct iorap2_capture *capture,
 		}
 		record = victim;
 	}
-	kvfree(record->wire);
+	iorap2_free_record(record);
 	record->wire = wire;
 	record->size = size;
+	record->legacy = legacy;
 	record->generation = ++iorap2_generation;
 	iorap2_published++;
 }
@@ -311,14 +343,17 @@ static void iorap2_publish(struct iorap2_capture *capture,
 static int iorap2_compile(struct iorap2_capture *capture)
 {
 	bool real = iorap2_real_timing(capture->key.package);
+	struct iorap2_legacy legacy = {};
 	struct iorap2_v3_query *wire;
 	size_t bytes = sizeof(*wire), paths = 1;
+	size_t legacy_bytes = sizeof(struct iorap2_legacy_record);
 	unsigned int i, files = 0, ranges = 0;
 	char name[IORAP2_V3_NAME_BYTES];
 	u8 *range_bytes;
 	char *path;
 
 	for (i = 0; i < capture->nr_files; i++) {
+		size_t seq_bytes;
 		struct iorap2_source *src = &capture->files[i];
 
 		src->wire_index = -1;
@@ -330,12 +365,15 @@ static int iorap2_compile(struct iorap2_capture *capture)
 			continue;
 		strscpy(src->path, path, sizeof(src->path));
 		src->wire_index = files++;
+		seq_bytes = sizeof(struct iorap2_v3_seq_file) +
+			    DIV_ROUND_UP(src->end_page, 64) * sizeof(__le64);
+		src->legacy_offset = legacy_bytes;
+		legacy_bytes += seq_bytes;
 		if (real) {
 			paths += strlen(src->path) + 1;
 		} else {
 			src->seq_offset = bytes;
-			bytes += sizeof(struct iorap2_v3_seq_file) +
-				 DIV_ROUND_UP(src->end_page, 64) * sizeof(__le64);
+			bytes += seq_bytes;
 		}
 	}
 	if (!files)
@@ -355,6 +393,17 @@ static int iorap2_compile(struct iorap2_capture *capture)
 	strscpy(wire->package, capture->key.package, sizeof(wire->package));
 	wire->total_bytes = cpu_to_le64(bytes);
 	wire->file_count = cpu_to_le32(files);
+	if (legacy_bytes <= IORAP2_RECORD_BYTES) {
+		if (real) {
+			legacy.wire = kvzalloc(legacy_bytes, GFP_KERNEL);
+			if (legacy.wire)
+				iorap2_legacy_header(legacy.wire, legacy_bytes, wire);
+		} else {
+			legacy.mtimes = kcalloc(files, sizeof(*legacy.mtimes), GFP_KERNEL);
+		}
+		if (legacy.wire || legacy.mtimes)
+			legacy.size = legacy_bytes;
+	}
 	if (real) {
 		wire->mtime_bytes = cpu_to_le32(files * sizeof(__le32));
 		wire->path_bytes = cpu_to_le32(paths);
@@ -368,6 +417,16 @@ static int iorap2_compile(struct iorap2_capture *capture)
 
 		if (src->wire_index < 0)
 			continue;
+		if (legacy.mtimes)
+			legacy.mtimes[src->wire_index] = src->mtime;
+		if (legacy.wire) {
+			struct iorap2_legacy_seq_file *seq = (void *)legacy.wire + src->legacy_offset;
+
+			seq->mtime_sec = cpu_to_le64(src->mtime);
+			seq->page_count = cpu_to_le32(src->end_page);
+			seq->bitmap_words = cpu_to_le32(DIV_ROUND_UP(src->end_page, 64));
+			strscpy(seq->path, src->path, sizeof(seq->path));
+		}
 		if (real) {
 			size_t len = strlen(src->path) + 1;
 
@@ -389,6 +448,11 @@ static int iorap2_compile(struct iorap2_capture *capture)
 
 		if (src->wire_index < 0)
 			continue;
+		if (legacy.wire) {
+			struct iorap2_legacy_seq_file *seq = (void *)legacy.wire + src->legacy_offset;
+
+			bitmap_set((unsigned long *)seq->bitmap, event->first, event->end - event->first);
+		}
 		if (real) {
 			struct iorap2_v3_range range = {
 				.file_index = cpu_to_le16(src->wire_index),
@@ -404,7 +468,7 @@ static int iorap2_compile(struct iorap2_capture *capture)
 			bitmap_set((unsigned long *)seq->bitmap, event->first, event->end - event->first);
 		}
 	}
-	iorap2_publish(capture, wire, bytes);
+	iorap2_publish(capture, wire, bytes, legacy);
 	return 0;
 }
 
@@ -457,10 +521,8 @@ static int iorap2_control(unsigned int cmd, void __user *arg)
 	}
 	if (cmd == IORAP2_V3_CLEAR) {
 		record = iorap2_find_record(uid, request.package);
-		if (record) {
-			kvfree(record->wire);
-			memset(record, 0, sizeof(*record));
-		}
+		if (record)
+			iorap2_free_record(record);
 		return 0;
 	}
 	if (cmd == IORAP2_V3_FINISH)
@@ -501,35 +563,107 @@ static int iorap2_control(unsigned int cmd, void __user *arg)
 	return 0;
 }
 
+static int iorap2_copy_legacy(const struct iorap2_record *record, void __user *arg)
+{
+	struct iorap2_legacy_record *wire = record->legacy.wire;
+	size_t size = record->legacy.size;
+	struct iorap2_legacy_seq_file *seq;
+	unsigned int i;
+	int ret;
+
+	if (wire)
+		return copy_to_user(arg, wire, size) ? -EFAULT : 0;
+	wire = kvzalloc(size, GFP_KERNEL);
+	if (!wire)
+		return -ENOMEM;
+	iorap2_legacy_header(wire, size, record->wire);
+	memcpy(wire->payload, record->wire->payload, size - sizeof(*wire));
+	seq = (void *)wire->payload;
+	for (i = 0; i < le32_to_cpu(wire->file_count); i++) {
+		seq->mtime_sec = cpu_to_le64(record->legacy.mtimes[i]);
+		seq = (void *)(seq->bitmap + le32_to_cpu(seq->bitmap_words));
+	}
+	ret = copy_to_user(arg, wire, size) ? -EFAULT : 0;
+	kvfree(wire);
+	return ret;
+}
+
 static int iorap2_query(struct iorap2_client *client, unsigned int cmd, void __user *arg)
 {
-	struct iorap2_v3_query request = {};
+	union {
+		struct iorap2_legacy_key key;
+		struct iorap2_legacy_record old;
+		struct iorap2_v3_query v3;
+	} request;
+	const bool sizing = cmd == IORAP2_V3_GET_SIZE;
 	struct iorap2_record *record;
+	const char *package;
+	bool legacy;
 	kuid_t uid;
+	size_t size;
+	__le64 capacity;
+	int ret;
 
-	if (copy_from_user(&request, arg, IORAP2_SIZE_BYTES))
-		return -EFAULT;
-	if (!request.package[0] || !memchr(request.package, '\0', sizeof(request.package)))
-		return -EINVAL;
-	uid = make_kuid(&init_user_ns, le32_to_cpu(request.uid));
-	if (!uid_valid(uid))
-		return -EINVAL;
-	record = iorap2_find_record(uid, request.package);
-	if (cmd == IORAP2_V3_GET_SIZE) {
+	if (sizing) {
+		const size_t key_bytes = offsetof(struct iorap2_v3_query, reserved2);
+
 		client->generation = 0;
-		if (!record)
-			return -ENOENT;
-		request.total_bytes = cpu_to_le64(record->size);
-		if (copy_to_user(arg, &request, IORAP2_SIZE_BYTES))
+		if (copy_from_user(&request, arg, key_bytes))
 			return -EFAULT;
+		legacy = !request.key.reserved && request.key.package[0];
+		/* Prefer a matching V3 key if its full request is readable. */
+		if (!legacy || (memchr(request.v3.package, '\0', sizeof(request.v3.package)) &&
+				iorap2_find_record(GLOBAL_ROOT_UID, request.v3.package))) {
+			if (!copy_from_user((u8 *)&request + key_bytes, (u8 __user *)arg + key_bytes,
+					    IORAP2_SIZE_BYTES - key_bytes))
+				legacy = false;
+			else if (!legacy)
+				return -EFAULT;
+		}
+	} else {
+		if (!client->generation)
+			return -EAGAIN;
+		legacy = client->legacy;
+		if (copy_from_user(&request, arg, IORAP2_SIZE_BYTES))
+			return -EFAULT;
+	}
+	if (legacy) {
+		uid = make_kuid(&init_user_ns, le32_to_cpu(request.key.uid));
+		package = request.key.package;
+	} else {
+		uid = make_kuid(&init_user_ns, le32_to_cpu(request.v3.uid));
+		package = request.v3.package;
+	}
+	if (!uid_valid(uid) || !package[0] || !memchr(package, '\0', IORAP2_V3_NAME_BYTES))
+		return -EINVAL;
+	record = iorap2_find_record(uid, package);
+	size = record ? (legacy ? record->legacy.size : record->size) : 0;
+	if (sizing) {
+		if (!size)
+			return -ENOENT;
+		if (legacy) {
+			struct iorap2_legacy_size __user *reply = arg;
+
+			if (put_user(cpu_to_le64(size), &reply->total_bytes))
+				return -EFAULT;
+		} else {
+			request.v3.total_bytes = cpu_to_le64(size);
+			if (copy_to_user(arg, &request.v3, IORAP2_SIZE_BYTES))
+				return -EFAULT;
+		}
+		client->legacy = legacy;
 		client->generation = record->generation;
 		return 0;
 	}
-	if (!record || !client->generation || client->generation != record->generation ||
-	    le64_to_cpu(request.total_bytes) != record->size)
+	capacity = legacy ? request.old.total_bytes : request.v3.total_bytes;
+	if (!size || client->generation != record->generation || le64_to_cpu(capacity) != size)
 		return -EAGAIN;
-	if (copy_to_user(arg, record->wire, record->size))
-		return -EFAULT;
+	if (legacy)
+		ret = iorap2_copy_legacy(record, arg);
+	else
+		ret = copy_to_user(arg, record->wire, size) ? -EFAULT : 0;
+	if (ret)
+		return ret;
 	client->generation = 0;
 	iorap2_served++;
 	return 0;
@@ -659,7 +793,7 @@ static void __exit iorap2_exit(void)
 	for (i = 0; i < ARRAY_SIZE(iorap2_active); i++)
 		iorap2_free_capture(iorap2_detach(i));
 	for (i = 0; i < ARRAY_SIZE(iorap2_records); i++)
-		kvfree(iorap2_records[i].wire);
+		iorap2_free_record(&iorap2_records[i]);
 }
 
 module_init(iorap2_init);
