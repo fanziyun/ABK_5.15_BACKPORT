@@ -16,10 +16,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import abk_stable_core  # noqa: E402
 import abk_stable_perf  # noqa: E402
 import abk_stable_display  # noqa: E402
+import abk_smart_cache_overlay as smart_cache  # noqa: E402
 from abk_backport_engine import GraftContext  # noqa: E402
 import sublevel_matrix  # noqa: E402
 
 MARKER = "ABK stable_515_backport:"
+
+SMART_CACHE_FILES = (
+    "mm/Kconfig",
+    "mm/Makefile",
+    "include/trace/hooks/mm.h",
+    "include/trace/hooks/vmscan.h",
+    "drivers/android/vendor_hooks.c",
+    "mm/vmscan.c",
+    "mm/filemap.c",
+    "mm/page_alloc.c",
+    "arch/arm64/configs/gki_defconfig",
+)
 
 CONFIG_GATED_REFERENCES = {
     "drivers/block/zram/zram_drv.c": [
@@ -94,7 +107,8 @@ REQUIRED_CONTENT = {
         '"xswapd.quota"', '"xswapd.umrenable"', "page_memcg_rcu(page)",
         "sailboat_xr_matches(zram, cand, serial)", "sailboat_xr_move_slot(zram, index, false)",
         "refcount_dec_and_test(&zram->sailboat_xr_refs[blk_idx])",
-        '"mctrl.stat"', '"xswapd.stop_swap"', "atomic_fetch_andnot(bit,",
+        '"mctrl.stat"',
+        '"xswapd.stop_swap"', "atomic_fetch_andnot(bit,",
         "if (value > 3)", "sailboat_xr_stats_snapshot(css, &comp, &wb, &faults);",
         "sailboat_xr_stats_release(css);", "css_tryget_online(&memcg->css)",
         "group->same", "WORKINGSET_REFAULT_FILE",
@@ -108,6 +122,20 @@ REQUIRED_CONTENT = {
         "return sailboat_xr_memcg_io_internal(css, false, true, 100, limit, false);",
         "if (READ_ONCE(zram->sailboat_xr_enabled))\n\t\treturn -EOPNOTSUPP;",
         "\tint ret;\n\n#ifdef CONFIG_ZRAM_XR_GROUP\n\tif (READ_ONCE(zram->sailboat_xr_enabled))\n\t\treturn -EOPNOTSUPP;",
+    ],
+    "core:xr_mctrl_policy": [
+        '"mctrl.level"', '"mctrl.max"', '"mctrl.score"',
+        '"mctrl.comp_ratio"', '"mctrl.wb_ratio"', '"mctrl.name"',
+        "sailboat_xr_policy_write", "sailboat_xr_policy_level", "sailboat_xr_name_write",
+        "sailboat_xr_policy_get", "sailboat_xr_policy_set",
+        "sailboat_xr_name_get", "sailboat_xr_name_set",
+    ],
+    "core:xr_memcg_move_charge": [
+        "sailboat_xr_reassign_slot", "sailboat_xr_swap_moved",
+        "index < zram->disksize / PAGE_SIZE",
+        "zram_slot_lock(zram, index);", "slot->generation++;",
+        "swap_type_of(zram->disk->part0->bd_dev, 0)",
+        "sailboat_xr_swap_moved(entry, &from->css, &to->css);",
     ],
     "core:zram_comp_size_stats": [
         "static DEVICE_ATTR_RO(comp_size_stats);",
@@ -1650,7 +1678,7 @@ def run_tree(source):
     src = Path(source)
     groups = list(abk_stable_core.PATCH_GROUPS) + list(
         abk_stable_perf.PATCH_GROUPS) + list(abk_stable_display.PATCH_GROUPS)
-    all_files = sorted({f for g in groups for f in g.files})
+    all_files = sorted({f for g in groups for f in g.files} | set(SMART_CACHE_FILES))
 
     with tempfile.TemporaryDirectory(prefix="abk_impl_audit_") as tmp:
         root = Path(tmp) / "common"
@@ -1761,6 +1789,65 @@ def run_tree(source):
                     print(f"  info: {child}/{group.key}: no module marker "
                           "(upstream-shape idempotency)")
                 print(f"  {child:5s} {group.key:36s} {status}")
+
+        cfg = root / "arch/arm64/configs/gki_defconfig"
+        try:
+            if smart_cache.overlay(root, cfg, "y") != "y":
+                problems.append("smart_cache overlay did not apply")
+        except (OSError, ValueError) as exc:
+            problems.append(f"smart_cache overlay failed: {exc}")
+        else:
+            payload = root / smart_cache.SOURCE
+            if not payload.is_file() or payload.read_bytes() != smart_cache.PAYLOAD.read_bytes():
+                problems.append("smart_cache payload is missing or differs from files/mm/smart_cache.c")
+            elif payload.with_name(payload.name + ".abk-orig").read_bytes() != \
+                    smart_cache.SENTINEL.encode():
+                problems.append("smart_cache new-file sentinel is wrong")
+            if "CONFIG_SMART_CACHE=y\n" not in cfg.read_text():
+                problems.append("smart_cache overlay did not enable CONFIG_SMART_CACHE")
+            required = (
+                ("mm/Kconfig", "config SMART_CACHE", 1),
+                ("mm/Makefile", "smart_cache.o", 1),
+                ("include/trace/hooks/mm.h", smart_cache.NEW_HOOK_DECL, 1),
+                ("drivers/android/vendor_hooks.c", smart_cache.NEW_HOOK_EXPORT, 1),
+                ("mm/vmscan.c", smart_cache.NEW_HOOK_CALL, 1),
+            )
+            for rel, needle, count in required:
+                if (root / rel).read_text().count(needle) != count:
+                    problems.append(
+                        f"smart_cache overlay anchor count is wrong in {rel}: {needle}")
+            memcg_decls = ((root / "include/trace/hooks/mm.h").read_text().count(
+                smart_cache.MEMCG_HOOK_DECL) +
+                (root / smart_cache.VMSCAN_HEADER).read_text().count(
+                    smart_cache.MEMCG_HOOK_DECL))
+            if memcg_decls != 1:
+                problems.append("smart_cache memcg hook declaration count is not one")
+            vmscan = (root / "mm/vmscan.c").read_text()
+            hook_pos = vmscan.index(smart_cache.NEW_HOOK_CALL)
+            trylock_pos = vmscan.rfind("if (!trylock_page(page))", 0, hook_pos)
+            owner_pos = vmscan.rfind("trace_android_vh_shrink_page_lock_owner_set(page);",
+                                     0, hook_pos)
+            if not (0 <= trylock_pos < owner_pos < hook_pos <
+                    vmscan.index("nr_pages = compound_nr(page);", hook_pos)):
+                problems.append("smart_cache reclaim hook is outside the locked pre-reclaim window")
+            if "goto keep_locked;" not in vmscan:
+                problems.append("smart_cache reclaim hook does not use keep_locked")
+            if payload.is_file():
+                text = payload.read_text()
+                if "fput(" in text or text.count("fdput(fd);") != 3:
+                    problems.append("smart_cache fdget/fdput lifetime is wrong")
+                for needle in (
+                    smart_cache.MARKER.decode(),
+                    "__ATTR(enable,", "__ATTR(file,", "__ATTR(ratio,",
+                    "__ATTR(refault_distance,", "__ATTR(debug_log_enable,",
+                    "sail_sc_parse_requests", "sailboat_xr_policy_level",
+                    "trace_android_vh_smart_cache_should_reclaim",
+                    "#include <linux/file.h>", "page_mapping(page)",
+                    "xa_load(&sail_sc_inodes", "kfree(requests);",
+                    "sail_sc_release_retired(&retired);",
+                ):
+                    if needle not in text:
+                        problems.append(f"smart_cache payload is missing {needle!r}")
 
         problems.extend(config_gate_scope_problems(src, root))
 

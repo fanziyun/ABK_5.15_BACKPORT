@@ -87,6 +87,7 @@ FETCH_FILES=(
   include/linux/zsmalloc.h
   include/trace/hooks/dtask.h
   include/trace/hooks/mm.h
+  include/trace/hooks/vmscan.h
   include/trace/hooks/rwsem.h
   drivers/android/vendor_hooks.c
   kernel/cgroup/cgroup-internal.h

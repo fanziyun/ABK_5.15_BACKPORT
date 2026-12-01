@@ -1,12 +1,16 @@
 # HyperOS XR 分组回写（实验）
 
-`SAIL_515_XR_ZRAM=1` 开启 ARM64 4 KiB 的内建 XR 分组功能，并启用标准 zram 回写。只开 `SAIL_515_DEFCONFIG_ROM=1` 仍只有普通 `backing_dev` 回写。两档都不需要 `xr_compress.ko`；原来的 LZ4KD / Zstd 压缩和重压缩算法不变。UMMS 决定何时操作哪一组，压缩算法决定一页如何编码。这不是整个原厂 XR 套件：不包含 SmartCache、NodeCache 和 XRing 硬件；`xswapd` 只有下述保守后台档，不声称复刻原厂全部水位与筛选策略。
+`SAIL_515_XR_ZRAM=1` 开启 ARM64 4 KiB 的内建 XR 分组功能、系统 SmartCache ABI 和标准 zram 回写。只开 `SAIL_515_DEFCONFIG_ROM=1` 仍只有普通 `backing_dev` 回写。两档都不需要 `xr_compress.ko`；原来的 LZ4KD / Zstd 压缩和重压缩算法不变。UMMS 决定何时操作哪一组，压缩算法决定一页如何编码。这不是整个原厂 XR 套件：不包含 NodeCache 和 XRing 硬件；`xswapd` 只有下述保守后台档，不声称复刻原厂全部水位与筛选策略。
 
 ## ROM 接入
 
 保留 `perfinit.conf`、HyperOS 属性和 Java 层 UMMS 调用。需在 ROM 的首次 zram 初始化中替换 `system_perf_init` 的 backing provisioning 分支。原厂 `0x40a05c01` / `0xc0a05c02` 不注册：原实现传裸 `userdata` 路径及 FIEMAP 区间，未持有 inode，不能保证后续写入仍归原文件所有。**只换内核不能使未经适配的 `system_perf_init` 启用 XR。** 不用 KernelSU 在 swap 启用后抢占或重配原厂 zram。
 
 ROM 集成入口为 [tools/xr_zram_provision.sh](../tools/xr_zram_provision.sh)。在已有 ExtM 开关、backing 路径和容量参数下，从 provisioning 域同步执行，传 `zram0`、配置文件路径和 backing 大小（MiB）。原厂 `/data/extm` 实机为 root:system 2770，**不能 chmod，也不作为新文件工作目录**。脚本只把配置路径当策略输入，要求 ROM 预先创建 `/data/vendor/sailboat_xr_extm`，所有者和权限为 root:root 0700，且 `/data/vendor` 本身可信；它不会自行创建或修复该目录。SELinux 策略须把该目录及其子文件标为既有 `extm_data_file`，脚本拒绝没有此标签的新文件。脚本预分配新的 0600 文件，绑定专用 loop，取消文件路径后才把 loop 交给 zram。内核只承认这类受控文件：拒绝裸块、loop 分区、临时内存文件系统、只读 loop、有 offset/sizelimit 的 loop 和不一致的容量。开启期间 pin 住 loop 映射；detach 只能标记 autoclear，不能立即重新绑定。读写经文件系统及其设备层，不按用户态提供的物理区间写盘。
+
+系统包盘点确认 `system_perf_init` 已识别 `zgroup_enable` 并写 `xswapd.umrenable`，但 backing 仍走裸块 + FIEMAP。ROM 源码应使用 [XR controller](../tools/xr_zram_controller.sh) 替换该分支；controller 复用 provisioning helper，并在失败时按 reset 结果发布 `fallback` 或返回状态 2。精确系统 ABI 和补丁位置见 [系统 ABI 提取记录](xr_system_abi.md) 与 [`system_perf_init` 补丁说明](xr_system_perf_init_patch.md)。
+
+伴侣同时持久化 `persist.sys.umms=true`，因为 `system_perf_init` 实际读取该总开关；仅有 `persist.sys.umms.v2=true` 不足以进入原厂路径。节点存在时再设置 `persist.sys.stability.MultiCacheEnable=true` 和 `persist.sys.stability.SmartCacheEnable=true`，让现有 `SmartCacheService` 使用内核 ABI，不新增用户态服务。
 
 适配后的控制器应在 `disksize` 之前完成 `backing_dev` → `zgroup_enable=1`；附着后失败会先 reset，仅在确认 `backing_dev=none`、`zgroup_enable=0` 后 detach 并删除工作文件，再允许同一所有者走 RAM-only 分支。reset 未完成时返回状态 2 并保留 loop 绑定，明确禁止回退。helper 在同一私有目录写 `owner`，内容为当前 `boot_id` 加 `xr` 或 `fallback`；只有未附着或 reset 已确认排空才发布 `fallback`，伴侣据此决定继续让行还是接管。成功后原厂仍负责设定 `disksize`、`mkswap`、`swapon`，然后写 `memory.xswapd.umrenable=1`。必须确保第一次框架探测发生在 backing 就绪之后；框架可能缓存 `0`，不能靠重写属性纠正。ROM 必须给实际调用域授权这几个 sysfs/cgroup 文件及专用 loop 操作；本仓库未修改设备的 init 脚本、`system_perf_init` 或 SELinux。XR 编译档把 zram 交给 ROM，伴侣只识别节点并让行。
 
@@ -24,7 +28,15 @@ ROM 集成入口为 [tools/xr_zram_provision.sh](../tools/xr_zram_provision.sh)�
 
 这是独立、默认关闭的保守策略，不是原厂 `xswapd` 的完整复刻：没有原厂 score、动态水位、分级扫描和后台 swapin 策略，也没有与原厂 daemon 同时运行的仲裁；接入 ROM 时只能选一个后台所有者。XR85 真机已确认 `umrenable=0` 时后台仍能按组写回，并在停止后恢复控制值；低 watermark 避让、长时间 CPU/PSI/UFS 曲线及与原厂 daemon 的互斥尚未验证。
 
-SmartCache 和 NodeCache 分别处理文件缓存和 F2FS 节点缓存，不参与这条 zram I/O 路径，仍需要各自的原厂调用链和对象生命周期证据。样本函数、5.15 钩子差异和验收门槛见 [XR 内存套件剩余组件核查](survey_xr_memory_suite.md)。
+SmartCache 处理文件页缓存，NodeCache 处理 F2FS 节点缓存，两者都不参与这条 zram I/O 路径。SmartCache 已按系统 ABI 实现并默认关闭；NodeCache 仍无当前 ROM 调用证据，保留为研究候选。样本函数、5.15 钩子差异和验收门槛见 [XR 内存套件剩余组件核查](survey_xr_memory_suite.md)。
+
+### SmartCache 兼容层
+
+`SAIL_515_XR_ZRAM=1` 安装 `/sys/kernel/smart_cache/{enable,file,ratio,refault_distance,debug_log_enable}`。`enable` 默认 `0`；`file` 接受 `<fd>-<level>`，level 为 1–3，支持逗号、空白和混合分隔。写入时校验 fd、普通文件和级别，持有 inode 引用，并通过 RCU/xarray 旁表维护文件策略；page free 会清除页级缓存，回收时重新核对当前 mapping 的 inode level，文件策略移除或 mapping 改变后不会继续沿用旧标记，也不扩展公共 KMI。
+
+回收钩子在 `trylock_page()` 和 lock-owner 标记之后、references/unmap/pageout 之前执行，命中保护页时走 `keep_locked`，确保页面锁和 lock-owner 状态被正确清理。启用 XR 时，`memory.mctrl.level=3` 的组始终避让；level 2 仅在空闲页低于 high watermark 合计时避让；level 1 不跳过整个组。MGLRU 仍由 ROM 掌控，本实现不修改 `lru_gen/enabled`。
+
+`ratio` 和 `refault_distance` 当前只提供系统服务需要的兼容读写，不参与回收计算；这不是原厂比例或 refault 距离策略的完整复刻。SmartCache 尚未真机验证，必须单独证明文件缓存保护、truncate、memcg offline、并发回收和 MGLRU 共存，不能仅凭节点存在判定功能完成。
 
 ## 当前 ABI 和实现边界
 
@@ -32,7 +44,8 @@ SmartCache 和 NodeCache 分别处理文件缓存和 F2FS 节点缓存，不参�
 - XR 设备优先：同步 `recompress`、异步 `recompress_async` 和底层 `zram_recompress()` 三处在 `sailboat_xr_enabled` 为真时返回 `-EOPNOTSUPP`，避免 ABK 二次压缩改变 UMMS 管理的压缩优先级、对象大小和缺页行为。普通设备保留原重压缩路径；已经排队的异步任务也受底层保护。伴侣检测到 XR 所有权后应停止发起重压缩和写回，不能只依赖节点存在。
 - `memory.xswapd.reclaim` 收三项 `mode MiB batchMiB`；复用 5.15 回收函数，模式 0/1 允许用 swap，2/3 不用 swap。单次目标上限 1024 MiB；0 批量用 4 MiB。这里移植了定向回收与 swap 选择，不等同原厂所有水位与匿名页筛选策略。
 - `memory.xswapd.swapout` 收 `百分比 同步标志`；标志 `0` 复用现有批量写盘池，`1` 只留一个 BIO 在途。`memory.xswapd.swapin` 收百分比，把目标组盘上压缩对象搬回 zsmalloc。百分比针对当前槽列表，覆盖指定组和直接子组；两种 I/O 均最多取 512 个候选/次。`quota` 按字节限制单次写出请求，按实际提交的 4 KiB 计；不是原厂后台日配额重置逻辑。`umrenable` 控制整条分组通路，起始关闭。
-- 归属采自实际 swap 写页的 memcg，不取提交线程的组。按写入时的 CSS 序列维护组索引；不实现 v1 `move_charge_at_immigrate` 的历史数据重归属。离线组的普通 fault 仍可读回，槽释放后清除记录。重压缩保持已有记录。XR 有额外的槽元数据和 backing 引用计数，普通设备不为其分配内存。
+- 系统 `MiuiMemcgSwapService` 已调用 `memory.mctrl.level/max/score/comp_ratio/wb_ratio/name`；这些字段按 CSS 序列存入 RCU 旁表，`name` 为包名字符串，其余为十进制 `u64`，不扩展公共 KMI。level 同时供 SmartCache 的组级回收避让使用。
+- 归属采自实际 swap 写页的 memcg，不取提交线程的组。按写入时的 CSS 序列维护组索引；`move_charge_at_immigrate` 成功迁移 swap charge 后，按 swap entry 将对应 slot 的组索引和 RAM/backing 统计迁移到新 CSS 序列。离线组的普通 fault 仍可读回，槽释放后清除记录。重压缩保持已有记录。XR 有额外的槽元数据和 backing 引用计数，普通设备不为其分配内存。
 - 锁顺序：XR 策略 mutex → zram IDR mutex → init_lock → slot lock → 分组 index spinlock。快照不持有 index 锁再取槽锁；更新时复核归属和槽代际。写完成才释放内存对象；预读失败保留 backing，和 demand read 共用 backing 块引用，最后一个读取结束前不复用块。reset 排空 I/O 后释放映射。
 
 ## 上机验收
@@ -70,4 +83,4 @@ vermeer 已从 `boot_a` 启动 XR85（`5.15.226-Sailboat-202611302142-xr85`，CN
 
 ### 尚待覆盖
 
-XR85 已覆盖双组 reclaim、同步/批量 swapout、swapin、quota、内容校验、六字段格式、停止位 1/2/3、后台独立写回、预读/按需 fault 分离及二次压缩拒绝。尚需覆盖父/子/孙和 A/B 统计范围、同值页、分组页数随回写/读回变动、reset 与 offline、在途 I/O 安全完成且下一请求可用、低 watermark 跳过、fault 后跳过一轮、停止后不重排队，以及同一组不会连续超预算写入。provisioning 主机测试已覆盖私有目录缺失/权限错误、SELinux 标签错误、附着后拒绝、owner 状态和 reset 未完成；真机仍需验证 init 的目录/标签及实际 ROM 调用域。ROM 冷启动应验证首次探测和 SELinux，不能只看节点存在。隔离普通/XR A/B 已覆盖冷缓存同步回写；整机性能对照仍需固定 ROM、LZ4KD/Zstd、zram 大小、后备设备和写入预算，记录应用恢复 p50/p95、CPU、PSI 和 UFS 写入量。
+XR85 已覆盖双组 reclaim、同步/批量 swapout、swapin、quota、内容校验、六字段格式、停止位 1/2/3、后台独立写回、预读/按需 fault 分离及二次压缩拒绝。尚需覆盖父/子/孙和 A/B 统计范围、同值页、分组页数随回写/读回变动、reset 与 offline、在途 I/O 安全完成且下一请求可用、低 watermark 跳过、fault 后跳过一轮、停止后不重排队，以及同一组不会连续超预算写入。provisioning 主机测试已覆盖私有目录缺失/权限错误、SELinux 标签错误、附着后拒绝、owner 状态和 reset 未完成；真机仍需验证 init 的目录/标签及实际 ROM 调用域。ROM 冷启动应验证首次探测和 SELinux，不能只看节点存在。隔离普通/XR A/B 已覆盖冷缓存同步回写；整机性能对照仍需固定 ROM、LZ4KD/Zstd、zram 大小、后备设备和写入预算，记录应用恢复 p50/p95、CPU、PSI 和 UFS 写入量。SmartCache、扩展 mctrl 字段和 move_charge 重归属尚未真机验证。

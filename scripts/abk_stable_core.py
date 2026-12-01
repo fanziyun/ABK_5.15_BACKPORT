@@ -3233,6 +3233,7 @@ _XR_CONFIGS = [
     ("ZSMALLOC", "y"),
     ("ZRAM", "y"),
     ("ZRAM_XR_GROUP", "y"),
+    ("SMART_CACHE", "y"),
 ]
 
 # Every Kconfig symbol this module adds, and the tier that enables it.
@@ -3244,6 +3245,7 @@ _INTRODUCED_KCONFIG = {
     "ZSMALLOC_CHAIN_SIZE": None,
     "ZRAM_WRITEBACK": "rom",
     "ZRAM_XR_GROUP": "xr",
+    "SMART_CACHE": "xr",
 }
 
 
@@ -5174,6 +5176,14 @@ PATCH_GROUPS = PATCH_GROUPS + _b73_swapin.build_groups(PatchGroup)
 import batch83_core_xr_zram as _b83_xr
 
 PATCH_GROUPS = PATCH_GROUPS + _b83_xr.build_groups(PatchGroup)
+
+import batch84_core_xr_mctrl as _b84_xr_mctrl
+
+PATCH_GROUPS = PATCH_GROUPS + _b84_xr_mctrl.build_groups(PatchGroup)
+
+import batch84_core_xr_memcg_move as _b84_xr_move
+
+PATCH_GROUPS = PATCH_GROUPS + _b84_xr_move.build_groups(PatchGroup)
 
 if __name__ == "__main__":
     main()

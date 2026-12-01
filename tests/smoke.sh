@@ -58,6 +58,7 @@ SMOKE_FILES=(
   include/linux/psi.h
   include/trace/hooks/dtask.h
   include/trace/hooks/mm.h
+  include/trace/hooks/vmscan.h
   include/trace/hooks/rwsem.h
   drivers/android/vendor_hooks.c
   kernel/cgroup/cgroup-internal.h
@@ -169,6 +170,11 @@ mkdir -p "$KERNEL_ROOT/common" "$KERNEL_ROOT/build/kernel"
 dra_mode="${SAIL_515_DYNAMIC_READAHEAD:-y}"
 case "$dra_mode" in
   m|y) SMOKE_FILES+=(mm/Makefile) ;;
+esac
+
+smart_cache_mode=n
+case "${SAIL_515_XR_ZRAM:-0}" in
+  1) smart_cache_mode=y; SMOKE_FILES+=(mm/Kconfig mm/Makefile) ;;
 esac
 
 case "${ABK_515_IORAP2:-n}" in
@@ -889,6 +895,27 @@ case "$dra_mode" in
     ;;
   n) [ ! -e "$KERNEL_ROOT/common/mm/dynamic_readahead.c" ] ;;
 esac
+case "$smart_cache_mode" in
+  y)
+    cmp "$MODULE_DIR/files/mm/smart_cache.c" "$KERNEL_ROOT/common/mm/smart_cache.c"
+    [ "$(head -n 1 "$KERNEL_ROOT/common/mm/smart_cache.c.abk-orig")" = \
+      "sailboat_smart_cache: new file created by the module; delete on rollback" ]
+    grep -qx "CONFIG_SMART_CACHE=y" "$DEFCONFIG"
+    [ "$(grep -c '^config SMART_CACHE$' "$KERNEL_ROOT/common/mm/Kconfig")" = 1 ]
+    [ "$(grep -c '+= smart_cache.o' "$KERNEL_ROOT/common/mm/Makefile")" = 1 ]
+    [ "$(grep -c 'DECLARE_HOOK(android_vh_smart_cache_should_reclaim,' \
+      "$KERNEL_ROOT/common/include/trace/hooks/mm.h")" = 1 ]
+    [ "$(grep -c 'EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_smart_cache_should_reclaim);' \
+      "$KERNEL_ROOT/common/drivers/android/vendor_hooks.c")" = 1 ]
+    [ "$(grep -c 'trace_android_vh_smart_cache_should_reclaim(' \
+      "$KERNEL_ROOT/common/mm/vmscan.c")" = 1 ]
+    [ "$(( $(grep -c 'DECLARE_HOOK(android_vh_shrink_node_memcgs,' \
+      "$KERNEL_ROOT/common/include/trace/hooks/mm.h") + \
+      $(grep -c 'DECLARE_HOOK(android_vh_shrink_node_memcgs,' \
+      "$KERNEL_ROOT/common/include/trace/hooks/vmscan.h") ))" = 1 ]
+    ;;
+  n) [ ! -e "$KERNEL_ROOT/common/mm/smart_cache.c" ] ;;
+esac
 if grep -q "if (!trylock_page(page)) {" "$PAGE_IO"; then
   fail "the superseded trylock-skip survived in the drain"
 fi
@@ -1002,6 +1029,17 @@ case "$dra_mode" in
   m|y)
     [ ! -e "$KERNEL_ROOT/common/mm/dynamic_readahead.c" ] || fail "rollback left dynamic_readahead.c"
     for rel in mm/Kconfig mm/Makefile mm/page_alloc.c arch/arm64/configs/gki_defconfig; do
+      cmp "$SOURCE_TREE/$rel" "$KERNEL_ROOT/common/$rel"
+    done
+    ;;
+esac
+
+case "$smart_cache_mode" in
+  y)
+    [ ! -e "$KERNEL_ROOT/common/mm/smart_cache.c" ] || fail "rollback left smart_cache.c"
+    for rel in mm/Kconfig mm/Makefile include/trace/hooks/mm.h \
+      drivers/android/vendor_hooks.c mm/vmscan.c mm/filemap.c mm/page_alloc.c \
+      arch/arm64/configs/gki_defconfig; do
       cmp "$SOURCE_TREE/$rel" "$KERNEL_ROOT/common/$rel"
     done
     ;;

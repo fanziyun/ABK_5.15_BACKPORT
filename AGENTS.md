@@ -434,6 +434,13 @@ keep both sources, Kconfig, Kbuild and defconfig in sync.
 kernel; `m` builds a matching-kernel test `.ko` and `n` is a diagnostic
 opt-out. The companion owns only `enable`; the ROM owns `fault_around`. See `docs/dynamic_readahead.md`.
 
+`files/mm/smart_cache.c` is the XR-tier SmartCache compatibility payload.
+`scripts/abk_smart_cache_overlay.py` installs it with Kconfig/Kbuild/defconfig,
+the reclaim vendor hook and the missing memcg-hook declaration, validating every
+anchor before writing and pinning the payload hash. The `.abk-orig` sidecar
+carries a `sailboat_smart_cache` sentinel so rollback deletes the new file and
+restores all modified originals.
+
 What the repo **publishes** is only what the module needs: the registry
 (`scripts/`), its tests (`tests/`), the docs, `setup.sh`, `module.conf`, `public.md`
 and the two distribution trees (`tools/`, `ksu/`). Everything else is **local-only

@@ -2014,7 +2014,7 @@ def test_config_tiers():
     _s, _d, xr, _c = enabled("SAIL_515_XR_ZRAM")
     check("XR opts into built-in zram, loop-backed writeback and group control",
           all(xr.get(symbol) == "y" for symbol in
-              ("ZRAM", "ZSMALLOC", "ZRAM_WRITEBACK", "ZRAM_XR_GROUP"))
+              ("ZRAM", "ZSMALLOC", "ZRAM_WRITEBACK", "ZRAM_XR_GROUP", "SMART_CACHE"))
           and "ZRAM_XR_GROUP" not in rom and "ZRAM_XR_GROUP" not in plain, xr)
     if shutil.which(os.environ.get("CC", "clang")):
         policy = subprocess.run(
@@ -2022,6 +2022,11 @@ def test_config_tiers():
             text=True, capture_output=True)
         check("XR UMMS parser, cancellation and stat host fixture passes",
               policy.returncode == 0, policy.stdout + policy.stderr)
+        move = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("xr_zram_move_test.py"))],
+            text=True, capture_output=True)
+        check("XR memcg move-charge transfers group ownership and stats",
+              move.returncode == 0, move.stdout + move.stderr)
     else:
         check("XR host fixture compiler is available",
               os.name != "posix", "set CC to a Clang-compatible host compiler")
@@ -2031,6 +2036,16 @@ def test_config_tiers():
             text=True, capture_output=True)
         check("XR provisioning rejects unsafe setup and rolls back attachment",
               provision.returncode == 0, provision.stdout + provision.stderr)
+        controller = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("xr_zram_controller_test.py"))],
+            text=True, capture_output=True)
+        check("XR controller preserves bring-up order and safe rollback",
+              controller.returncode == 0, controller.stdout + controller.stderr)
+    smart_cache = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("smart_cache_overlay_test.py"))],
+        text=True, capture_output=True)
+    check("SmartCache overlay is transactional, idempotent and rollback-safe",
+          smart_cache.returncode == 0, smart_cache.stdout + smart_cache.stderr)
     psi_status, psi_detail, psi, psi_cmd = enabled("ABK_515_DEFCONFIG_PSI")
 
     check("module-owned tier enables the module's own symbols",
@@ -3001,7 +3016,7 @@ def test_runtime_tunables_module():
     check("both module.conf versions move together",
           len(_versions) == 2 and _versions[0] == _versions[1], _versions)
     check("module.conf carries the released version",
-          _versions == ["0.85.0", "0.85.0"], _versions)
+          _versions == ["0.86.0", "0.86.0"], _versions)
 
     rule = (module_dir / "sepolicy.rule").read_text(encoding="utf-8")
     rule_statements = [line.strip() for line in rule.splitlines()
@@ -3631,14 +3646,24 @@ abk_xr_extm_properties
 [ ! -e "$T/changes" ]
 HYPEROS=OS4.0
 printf 'true\n' > "$T/props/live.persist.sys.xring_extm.enable"
+printf 'false\n' > "$T/props/saved.persist.sys.umms"
 printf 'false\n' > "$T/props/saved.persist.sys.umms.v2"
 printf '0\n' > "$T/props/live.persist.miui.extm.enable"
 abk_xr_extm_properties
 [ "$(cat "$T/props/saved.persist.sys.xring_extm.enable")" = true ]
+[ "$(cat "$T/props/saved.persist.sys.umms")" = true ]
 [ "$(cat "$T/props/saved.persist.sys.umms.v2")" = true ]
 [ "$(cat "$T/props/saved.persist.miui.extm.enable")" = 1 ]
 abk_xr_extm_properties
-[ "$(wc -l < "$T/changes")" -eq 3 ]
+[ "$(wc -l < "$T/changes")" -eq 4 ]
+mkdir -p "$T/sys/kernel/smart_cache"
+: > "$T/sys/kernel/smart_cache/enable"
+printf 'false\n' > "$T/props/saved.persist.sys.stability.MultiCacheEnable"
+printf 'false\n' > "$T/props/saved.persist.sys.stability.SmartCacheEnable"
+abk_xr_extm_properties
+[ "$(cat "$T/props/saved.persist.sys.stability.MultiCacheEnable")" = true ]
+[ "$(cat "$T/props/saved.persist.sys.stability.SmartCacheEnable")" = true ]
+[ "$(wc -l < "$T/changes")" -eq 6 ]
 . "$MODDIR/common.sh"
 . "$MODDIR/zram-policy.sh"
 stop() { exit 17; }

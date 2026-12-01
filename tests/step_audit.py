@@ -18,6 +18,7 @@ from abk_backport_engine import GraftContext  # noqa: E402
 import abk_stable_core  # noqa: E402
 import abk_stable_perf  # noqa: E402
 import abk_stable_display  # noqa: E402
+import abk_smart_cache_overlay as smart_cache  # noqa: E402
 
 SUB_LEVEL = sublevel_matrix.DEFAULT_SUB_LEVEL
 
@@ -47,6 +48,7 @@ AUDIT_FILES = [
     "include/linux/psi.h",
     "include/trace/hooks/dtask.h",
     "include/trace/hooks/rwsem.h",
+    "include/trace/hooks/vmscan.h",
     "kernel/cgroup/cgroup-internal.h",
     "kernel/cgroup/cgroup.c",
     "kernel/cgroup/cpuset.c",
@@ -75,6 +77,7 @@ AUDIT_FILES = [
     "mm/compaction.c",
     "arch/arm64/configs/gki_defconfig",
     "mm/Kconfig",
+    "mm/Makefile",
     "mm/khugepaged.c",
     "mm/madvise.c",
     "include/linux/huge_mm.h",
@@ -123,6 +126,18 @@ CHILD_MODULES = [
     ("stable_display_fix", abk_stable_display),
 ]
 
+SMART_CACHE_FILES = (
+    "mm/Kconfig",
+    "mm/Makefile",
+    "include/trace/hooks/mm.h",
+    "include/trace/hooks/vmscan.h",
+    "drivers/android/vendor_hooks.c",
+    "mm/vmscan.c",
+    "mm/filemap.c",
+    "mm/page_alloc.c",
+    "arch/arm64/configs/gki_defconfig",
+)
+
 
 def fail(msg):
     raise SystemExit(f"AUDIT FAIL: {msg}")
@@ -148,6 +163,9 @@ def check_fixture_coverage():
                     fail(f"{name}/{group.key} touches {rel}, which is not in "
                          "AUDIT_FILES; add it here and to "
                          "tests/fetch_sublevel_tree.sh FETCH_FILES")
+    for rel in SMART_CACHE_FILES:
+        if rel not in AUDIT_FILES:
+            fail(f"SmartCache overlay touches {rel}, which is not in AUDIT_FILES")
 
 
 def new_ctx(root):
@@ -318,6 +336,79 @@ def audit_child(name, module, pristine_root, work):
     print(f"  {name}: {len(steps)} steps audited{skipped}, second pass idempotent")
 
 
+def audit_smart_cache_overlay(pristine_root, work):
+    tree = work / "smart_cache_overlay"
+    shutil.copytree(pristine_root, tree)
+    cfg = tree / "arch/arm64/configs/gki_defconfig"
+    before = {rel: (tree / rel).read_bytes() for rel in SMART_CACHE_FILES}
+
+    if smart_cache.overlay(tree, cfg, "y", preflight=True) != "ready":
+        fail("SmartCache overlay preflight did not report ready")
+    if any((tree / rel).read_bytes() != blob for rel, blob in before.items()):
+        fail("SmartCache overlay preflight changed the tree")
+    if smart_cache.overlay(tree, cfg, "y") != "y":
+        fail("SmartCache overlay did not apply")
+
+    source = tree / smart_cache.SOURCE
+    if source.read_bytes() != smart_cache.PAYLOAD.read_bytes():
+        fail("SmartCache payload differs from files/mm/smart_cache.c")
+    if source.with_name(source.name + ".abk-orig").read_bytes() != \
+            smart_cache.SENTINEL.encode():
+        fail("SmartCache new-file sentinel is wrong")
+    if "CONFIG_SMART_CACHE=y\n" not in cfg.read_text():
+        fail("SmartCache overlay did not enable CONFIG_SMART_CACHE")
+    expected = (
+        ("mm/Kconfig", "config SMART_CACHE", 1),
+        ("mm/Makefile", "smart_cache.o", 1),
+        ("include/trace/hooks/mm.h", smart_cache.NEW_HOOK_DECL, 1),
+        ("drivers/android/vendor_hooks.c", smart_cache.NEW_HOOK_EXPORT, 1),
+        ("mm/vmscan.c", smart_cache.NEW_HOOK_CALL, 1),
+    )
+    for rel, needle, count in expected:
+        if (tree / rel).read_text().count(needle) != count:
+            fail(f"SmartCache overlay anchor count is wrong in {rel}: {needle}")
+    memcg_decls = ((tree / "include/trace/hooks/mm.h").read_text().count(
+        smart_cache.MEMCG_HOOK_DECL) +
+        (tree / smart_cache.VMSCAN_HEADER).read_text().count(
+            smart_cache.MEMCG_HOOK_DECL))
+    if memcg_decls != 1:
+        fail("SmartCache memcg hook declaration count is not one")
+    vmscan = (tree / "mm/vmscan.c").read_text()
+    hook_pos = vmscan.index(smart_cache.NEW_HOOK_CALL)
+    trylock_pos = vmscan.rfind("if (!trylock_page(page))", 0, hook_pos)
+    owner_pos = vmscan.rfind("trace_android_vh_shrink_page_lock_owner_set(page);",
+                             0, hook_pos)
+    if not (0 <= trylock_pos < owner_pos < hook_pos <
+            vmscan.index("nr_pages = compound_nr(page);", hook_pos)):
+        fail("SmartCache reclaim hook is outside the locked pre-reclaim window")
+    if "goto keep_locked;" not in vmscan:
+        fail("SmartCache reclaim hook does not use keep_locked")
+
+    for rel in ("include/trace/hooks/mm.h", "drivers/android/vendor_hooks.c",
+                "mm/vmscan.c", smart_cache.SOURCE):
+        for label, delta, why in STRUCTURE_CHECKS:
+            old = delta(before[rel].decode()) if rel in before else 0
+            new = delta((tree / rel).read_text())
+            if old != new:
+                fail(f"SmartCache overlay changed {label} balance in {rel}: {why}")
+
+    installed = {
+        path.relative_to(tree).as_posix(): path.read_bytes()
+        for path in tree.rglob("*") if path.is_file()
+    }
+    if smart_cache.overlay(tree, cfg, "y") != "y":
+        fail("SmartCache overlay second pass did not report y")
+    after = {
+        path.relative_to(tree).as_posix(): path.read_bytes()
+        for path in tree.rglob("*") if path.is_file()
+    }
+    if after != installed:
+        changed = sorted(rel for rel in set(installed) | set(after)
+                         if installed.get(rel) != after.get(rel))
+        fail(f"SmartCache overlay second pass rewrote {changed}")
+    print("  smart_cache overlay: payload and anchors audited, second pass idempotent")
+
+
 def audit_fdtable_on_suite_shape(module, source, work):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from stable_5_15_test import SUITE_HELPER_TAIL, suite_fallback_deltas
@@ -438,6 +529,7 @@ def main():
               f"against {source} (5.15.{SUB_LEVEL})")
         for name, module in CHILD_MODULES:
             audit_child(name, module, pristine, work)
+        audit_smart_cache_overlay(pristine, work)
         audit_fdtable_on_suite_shape(abk_stable_core, source, work)
     print(f"STEP AUDIT OK (5.15.{SUB_LEVEL})")
 

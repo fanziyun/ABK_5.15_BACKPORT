@@ -2,6 +2,8 @@
 
 本文记录 `xr_zram` 样本中分组换页之外的功能、已确认的二进制证据，以及 5.15 回移的验收门槛。样本来自 Android 17 / 6.18 的 AArch64 模块反编译；函数地址仅用于定位样本，不是 5.15 的实现依据。功能存在不等于固件默认开启，也不等于在 vermeer 上有收益。
 
+当前 ROM 系统包已经提供 `system_perf_init`、`SmartCacheService` 和 `MiuiMemcgSwapService`，并预置 `zgroup_enable`、`xswapd.*`、`smart_cache/*` 和 `mctrl.*` 权限节点。因此移植优先级改为补齐内核 ABI、复用系统服务，而不是另造用户态策略。精确格式见 [XR 系统 ABI 提取记录](xr_system_abi.md)。
+
 ## 组件边界
 
 | 组件 | 样本证据 | 当前状态 |
@@ -9,16 +11,18 @@
 | zram 分组归属、回写、读回 | `zgroup_obj_get_node`、`zgroup_ext_get_node`、分组写/读工作队列 | 已回移，隔离 zram1 真机验证 |
 | UMMS v2 统计与显式控制 | `zgroup_get_memcg_stat`、`mctrl`/`xswapd` 文件 | 已回移；XR85 隔离真机验证六字段、停止位和 fault 分离 |
 | `xswapd` 后台策略 | `run_xswapd`、`xswapd`、`wakeup_xswapds`、水位/间隔/score 接口 | 默认关闭的保守后台档；XR85 验证独立写回，不是原厂完整策略 |
-| SmartCache | `smart_cache_init`、`vh_filemap_add_folio`、`vh_mem_cgroup_charge`、`vh_shrink_node_memcgs`、`vh_should_memcg_bypass` | 未回移 |
-| NodeCache | `node_cache_init`、`node_cache_lookup`、`node_cache_shrink`、5 个生命周期 tracepoint | 未回移 |
+| SmartCache | `smart_cache_init`、`vh_filemap_add_folio`、`vh_mem_cgroup_charge`、`vh_shrink_node_memcgs`、`vh_should_memcg_bypass` | 系统 `SmartCacheService` 已存在；5.15 兼容 ABI 已实现，默认关闭，待编译与真机验收 |
+| NodeCache | `node_cache_init`、`node_cache_lookup`、`node_cache_shrink`、5 个生命周期 tracepoint | 当前 ROM 无调用证据，降级为研究候选 |
 | XRing 硬件压缩 | `xr_compress.ko` 与 `xr_zram.ko` 的依赖、vermagi/CRC | 不适用于当前 Qualcomm 软件后端，明确排除 |
-| 原厂自动初始化 | ROM `system_perf_init`、init 配置、FIEMAP ioctl | 未接通；缺少可审阅的控制器源码或唯一所有者集成入口 |
+| 原厂自动初始化 | ROM `system_perf_init`、init 配置、FIEMAP ioctl | `system_perf_init` 已存在；安全 backing 适配未接通 |
 
 ## xswapd：样本与保守档的差异
 
 样本 `xswapd_init()` 设置以下初始值：`mem_press_watermark=3000`、`mem_high_watermark=3000`、`mem_low_watermark=2500`、`zram_press_watermark=75`、`wake_interval=1000 ms`、`dry_run_wake_interval=20 ms`、`dry_run_reclaim_nr=10`、`memcg_shrink_interval=10`、`shrink_interval=10000`、`shrink_nr=1024`、`fault_interval=200`、`refault_ratio=22000`。`xswapd_watermark_write()` 要求 `high >= press >= low`，并调用 `wakeup_xswapds()`；单位与水位的完整语义不能仅凭反编译推定。
 
 样本还包含独立 kthread、CPU online/memory notifier、`android_vh_tune_scan_type`、`android_vh_get_page_wmark`、按组 score、动态扫描间隔、dry-run、后台 refault 统计和 swapin 调度。当前回移只实现延迟工作、low-watermark 避让、按组预算、一次 demand-fault 抑制及同步分组回写，不提供 score、dry-run 或原厂动态水位。因此不能把 `memory.xswapd.enable=1` 描述为“原厂 xswapd 已完整复刻”，也不能与原厂 daemon 同时运行。
+
+当前 ROM 的 `MiuiMemcgSwapService` 已通过 `mctrl.score/comp_ratio/wb_ratio` 和 `xswapd.reclaim/swapin/swapout` 实现用户态策略；近期不另造原厂水位/score 后台，只补齐这些节点并保持单一所有者。
 
 完整回移前必须确认：
 
@@ -27,26 +31,19 @@
 - 与原生 kswapd、MGLRU 和 ROM lmkd 的唯一所有者关系；
 - 长时间运行的内存、CPU、PSI、UFS 写入和 refault 曲线。
 
-## SmartCache：需要先证明的四条钩子
+## SmartCache：5.15 兼容实现与边界
 
-`smart_cache_init()` 依次注册：
+样本 `smart_cache_init()` 注册 `android_vh_filemap_add_folio`、`android_vh_mem_cgroup_charge`、`android_vh_shrink_node_memcgs` 和 `android_vh_should_memcg_bypass`。其中 `vh_filemap_add_folio()` 直接改写页标志位并保存 mapping 指针，`vh_mem_cgroup_charge()` 直接依赖 6.18 memcg/page 布局与引用计数，不能作为 5.15 ABI 原样复用。公开检索未找到 `smart_cache_init` / `vh_filemap_add_folio` 的可核验源码实现。
 
-- `android_vh_filemap_add_folio`；
-- `android_vh_mem_cgroup_charge`；
-- `android_vh_shrink_node_memcgs`；
-- `android_vh_should_memcg_bypass`。
+当前回移只复用系统已经调用的 `/sys/kernel/smart_cache/*` 契约：
 
-`file_store()` 接收文件描述符和策略参数，校验文件系统及 cache memcg；`vh_mem_cgroup_charge()` 建立页与组的保护关系，`vh_shrink_node_memcgs()`/`vh_should_memcg_bypass()` 在回收路径改变选择。它不是 zram 压缩参数，也不能通过提高 swappiness 代替。
+- `file` 接收 `<fd>-<level>`，校验普通文件并持有 inode 引用；
+- 文件策略和页记录使用 RCU/xarray 旁表，不扩展公共结构；
+- 回收判断放在 `trylock_page()` 和 lock-owner 标记之后、references/unmap/pageout 之前，保护页走 `keep_locked`，确保页面锁和 lock-owner 状态被正确清理；
+- XR 档额外读取 `memory.mctrl.level`，level 3 始终避让，level 2 仅在 low free 条件下避让；
+- `enable` 默认关闭；`ratio` 和 `refault_distance` 仅是兼容读写，不宣称实现原厂比例或距离策略。
 
-5.15 回移的前置条件：
-
-1. 四个 tracepoint 在 pinned 树中的参数签名、调用位置和锁状态全部核实；
-2. 文件 inode、memcg 和 page 的生命周期与 RCU/引用计数方案；
-3. 保护页面的回收、迁出、truncate、memcg offline 路径；
-4. 与 MGLRU 的互斥或仲裁。现有 ROM 会重写 `lru_gen/enabled`，不能假定两套保护策略天然叠加；
-5. 默认关闭，独立 A/B 证明应用恢复和 refault 改善，而非仅统计命中数。
-
-未满足前不创建 `/sys/kernel/smart_cache` 空节点，也不把“节点存在”计作功能完成。重新核查 `xr_zram.pdg.c` 后确认：`vh_filemap_add_folio()` 直接改写页标志位 `0x20000000` 并保存 mapping 指针，`vh_mem_cgroup_charge()` 直接依赖 6.18 memcg/page 布局与引用计数。这些不是 5.15 可原样复用的 ABI；公开检索也未找到 `smart_cache_init` / `vh_filemap_add_folio` 的可核验源码实现。
+尚需证明的事项保持不变：truncate、memcg offline、并发回收和 MGLRU 共存必须安全；系统 `SmartCacheService` 的实际配置与回收流程必须真机通过；独立 A/B 必须证明应用恢复和 refault 改善，而不是仅统计命中数。未完成前不把“节点存在”计作功能完成。
 
 ## NodeCache：对象生命周期比缓存策略更关键
 

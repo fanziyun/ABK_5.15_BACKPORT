@@ -10,6 +10,9 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from batch83_core_xr_zram import _MEMCG, _SLOTS
+from batch84_core_xr_mctrl import _ACCESSORS, _WRAPPERS
+import batch84_core_xr_mctrl as mctrl
+from abk_backport_engine import GraftContext
 
 SHIM = r'''
 #define _GNU_SOURCE
@@ -40,6 +43,8 @@ typedef int spinlock_t;
 struct sailboat_xr_stats {
     spinlock_t lock;
     u64 ram_pages, wb_pages, faults, daemon_faults, same_pages;
+    u64 level, max, score, comp_ratio, wb_ratio;
+    char name[64];
 };
 static struct sailboat_xr_stats daemon_stats;
 static int sailboat_xr_css_stats;
@@ -48,8 +53,38 @@ static void *xa_load(void *xa, unsigned long serial)
     (void)xa; (void)serial;
     return &daemon_stats;
 }
-struct cftype { int unused; };
+static struct sailboat_xr_stats *sailboat_xr_stats_get(struct cgroup_subsys_state *css)
+{
+    (void)css;
+    return &daemon_stats;
+}
+static void sailboat_xr_stats_put(struct sailboat_xr_stats *stats)
+{
+    (void)stats;
+}
+struct cftype { int private; };
 struct mem_cgroup { struct cgroup_subsys_state css; };
+struct kernfs_open_file { struct cgroup_subsys_state *css; };
+static struct cgroup_subsys_state *of_css(struct kernfs_open_file *of)
+{
+    return of->css;
+}
+static char *strim(char *s)
+{
+    char *end;
+    while (isspace((unsigned char)*s)) ++s;
+    end = s + strlen(s);
+    while (end > s && isspace((unsigned char)end[-1])) --end;
+    *end = 0;
+    return s;
+}
+static int strscpy(char *dst, const char *src, size_t size)
+{
+    size_t len = strlen(src);
+    if (len >= size) return -1;
+    memcpy(dst, src, len + 1);
+    return 0;
+}
 enum { NR_ACTIVE_ANON, NR_INACTIVE_ANON, NR_ACTIVE_FILE, NR_INACTIVE_FILE,
        WORKINGSET_REFAULT_FILE };
 struct seq_file { char text[512]; size_t len; };
@@ -169,6 +204,30 @@ int main(void)
         "comp_pages: 29\ncomp_fault: 37\nwb_pages: 31\n"));
 
     memset(&daemon_stats, 0, sizeof(daemon_stats));
+    struct cftype policy = { .private = 5 };
+    assert(!sailboat_xr_policy_write(&root_memcg.css, &policy, 3));
+    assert(sailboat_xr_policy_read(&root_memcg.css, &policy) == 3);
+    policy.private = 6;
+    assert(!sailboat_xr_policy_write(&root_memcg.css, &policy, 4096));
+    assert(sailboat_xr_policy_read(&root_memcg.css, &policy) == 4096);
+    policy.private = 7;
+    assert(!sailboat_xr_policy_write(&root_memcg.css, &policy, 77));
+    assert(sailboat_xr_policy_read(&root_memcg.css, &policy) == 77);
+    policy.private = 8;
+    assert(!sailboat_xr_policy_write(&root_memcg.css, &policy, 88));
+    assert(sailboat_xr_policy_read(&root_memcg.css, &policy) == 88);
+    policy.private = 9;
+    assert(!sailboat_xr_policy_write(&root_memcg.css, &policy, 99));
+    assert(sailboat_xr_policy_read(&root_memcg.css, &policy) == 99);
+
+    struct kernfs_open_file of = { .css = &root_memcg.css };
+    char name[] = "com.example.app\n";
+    assert(sailboat_xr_name_write(&of, name, sizeof(name) - 1, 0) == sizeof(name) - 1);
+    memset(&out, 0, sizeof(out));
+    assert(!sailboat_xr_name_show(&out, NULL));
+    assert(!strcmp(out.text, "com.example.app\n"));
+
+    memset(&daemon_stats, 0, sizeof(daemon_stats));
     assert(!sailboat_xr_daemon_gate(&root_memcg.css, 0));
     daemon_stats.ram_pages = 127;
     assert(!sailboat_xr_daemon_gate(&root_memcg.css, 128));
@@ -187,6 +246,28 @@ int main(void)
 
 
 def main():
+    with tempfile.TemporaryDirectory(prefix="xr-mctrl-steps-") as tmp:
+        root = Path(tmp)
+        files = {
+            "drivers/block/zram/zram_drv.c": mctrl._STATS_ANCHOR + mctrl._ACCESSOR_ANCHOR,
+            "mm/memcontrol.c": (mctrl._DECL_ANCHOR + mctrl._WRAPPER_ANCHOR +
+                                mctrl._CFTYPES_ANCHOR),
+            "defconfig": "CONFIG_ZRAM_XR_GROUP=y\n",
+        }
+        for rel, text in files.items():
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        ctx = GraftContext(root, "226", "android13-5.15",
+                           defconfig=str(root / "defconfig"))
+        status, detail = mctrl._apply(ctx)
+        assert status == "applied", (status, detail)
+        applied = {rel: (root / rel).read_bytes() for rel in files}
+        status, detail = mctrl._apply(ctx)
+        assert status == "already_present", (status, detail)
+        assert all((root / rel).read_bytes() == blob
+                   for rel, blob in applied.items())
+
     start = _MEMCG.index("static int sailboat_xr_parse(")
     end = _MEMCG.index("static ssize_t sailboat_xr_reclaim(", start)
     cc = shlex.split(os.environ.get("CC", "clang"))
@@ -197,7 +278,8 @@ def main():
     gate_start = _SLOTS.index("bool sailboat_xr_daemon_gate(struct cgroup_subsys_state *css,")
     gate_end = _SLOTS.index("/* sailboat_xr_zram: the slot lock", gate_start)
     payload = (SHIM + _MEMCG[mask_start:show_start] + _MEMCG[show_start:show_end]
-               + _SLOTS[gate_start:gate_end] + _MEMCG[start:end] + TEST)
+               + _ACCESSORS + _SLOTS[gate_start:gate_end]
+               + _MEMCG[start:end] + _WRAPPERS + TEST)
     with tempfile.TemporaryDirectory(prefix="xr-zram-policy-") as tmp:
         prog = str(Path(tmp) / "xr-zram-test")
         subprocess.run([*cc, "-std=c11", "-Wall", "-Wextra", "-Werror",

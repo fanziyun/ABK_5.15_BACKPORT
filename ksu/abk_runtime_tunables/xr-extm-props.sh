@@ -29,7 +29,11 @@ abk_xr_extm_properties() (
   fi
 
   result=0
-  for setting in persist.sys.xring_extm.enable=true persist.sys.umms.v2=true persist.miui.extm.enable=1; do
+  settings='persist.sys.xring_extm.enable=true persist.sys.umms=true persist.sys.umms.v2=true persist.miui.extm.enable=1'
+  if [ -e "${ABK_SYS_ROOT:-/sys}/kernel/smart_cache/enable" ]; then
+    settings="$settings persist.sys.stability.MultiCacheEnable=true persist.sys.stability.SmartCacheEnable=true"
+  fi
+  for setting in $settings; do
     if ! abk_xr_extm_property "$prop_tool" "${setting%%=*}" "${setting#*=}"; then
       abk_xr_extm_log "could not persist or verify $setting"
       result=1

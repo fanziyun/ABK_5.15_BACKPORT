@@ -2,7 +2,7 @@
 
 本文件是唯一的批次档案：每个已落地 Batch 的完整原文（政策变更说明、落地明细表、调试/试错记录、验证结果、审计基线）按 Batch 倒序排列；原 `plan.md` 的批次索引行、候选、延后项、排除记录与禁区清单已于 2026-10-22 逐字并入文末的 [附录](#appendix-plan)，`plan.md` 已清空停用。最前面另有一节 [交付日志总览：九项优化](#overview-nine)：把清单式的九项功能（内存分配 hook、线程调度 hook、空实现修复、低内存立刻碎片回收、EEVDF、async_depth、zram writeback、bio batching、重压缩）按顺序重排，逐项给出批次/组/证据并与下面的 Batch 小节互链；第 10 项往下续写：记本轮 `8a73e95` → HEAD 的四个提交（Batch 25 companion v0.9.0 → Batch 26 core v0.30.0 → companion v0.9.2 → v0.9.3），也就是「前九项在这台设备上能不能用、数据可不可信」。
 
-**分工**：`README.md`（中文）/ `README_en.md`（英文）是面向用户的总览——做什么、怎么注入、刷入后有什么；**本文件是技术细节的权威出处**：某个移植组为什么这么落、锚点形态怎么选、KMI 槽位怎么处理、真机实测数据是多少、当时排除了什么及其证据。想知道「细节」就先查本文件顶部的总览表，再进对应 Batch 小节；移植政策与红线在 `docs/porting_policy.md`，锚点机制与验证顺序在 `AGENTS.md`。101 个移植组（core 76 / perf 24 / display 1）的逐批清单分布在各小节里，运行时权威计数以 `tests/sublevel_matrix.py` 的 `GROUP_COUNTS` 为准（单测断言它与注册表一致）。
+**分工**：`README.md`（中文）/ `README_en.md`（英文）是面向用户的总览——做什么、怎么注入、刷入后有什么；**本文件是技术细节的权威出处**：某个移植组为什么这么落、锚点形态怎么选、KMI 槽位怎么处理、真机实测数据是多少、当时排除了什么及其证据。想知道「细节」就先查本文件顶部的总览表，再进对应 Batch 小节；移植政策与红线在 `docs/porting_policy.md`，锚点机制与验证顺序在 `AGENTS.md`。105 个移植组（core 80 / perf 24 / display 1）的逐批清单分布在各小节里，运行时权威计数以 `tests/sublevel_matrix.py` 的 `GROUP_COUNTS` 为准（单测断言它与注册表一致）。
 
 <a id="overview-nine"></a>
 
@@ -1288,6 +1288,16 @@ MGLRU 压缩触发频率;后台抑制的收益(前台页缓存/IO 带宽保护)�
 都真实编入,不是死代码),构建 `.config` 给出 `CONFIG_CPUSETS=y`(门控开,
 载荷为活代码),`config_gate_audit.py` 对该 `.config` 通过(仅已记录的
 DARK_GATES,无本组新增)。
+
+<a id="batch-84"></a>
+
+## Batch 84（HyperOS 系统 ABI 补齐与 SmartCache，v0.86.0，core 78 → 80 组）
+
+- 从当前 ROM 的 `system_perf_init`、`miui-services.jar` 和 init 配置提取实际调用契约，确认应复用现有 `SmartCacheService`、`MiuiMemcgSwapService` 与 ExtM 初始化入口，不新增用户态 daemon。`system_perf_init` 实际读取 `persist.sys.umms=true`；伴侣 v0.28.0 同时持久化该开关、`persist.sys.umms.v2=true`、`persist.sys.xring_extm.enable=true` 和 `persist.miui.extm.enable=1`，仅在 SmartCache 节点存在时打开系统 MultiCache/SmartCache 属性。精确节点、格式和调用点见 [XR 系统 ABI](docs/xr_system_abi.md)。
+- 补齐 `MiuiMemcgSwapService` 已读取的 `memory.mctrl.level/max/score/comp_ratio/wb_ratio/name`。字段按 CSS 序列存入 zram 侧 RCU 旁表，由 `sailboat_xr_policy_get/set` 与 `sailboat_xr_name_get/set` 访问，memcontrol 只保留 cftype 包装，不把私有 stats 结构暴露给回收核心，也不扩展公共 KMI。新增独立硬组 `xr_mctrl_policy` 与 `xr_memcg_move_charge`：前者只在 Batch 83 输出上追加字段、访问器和 cftype，旧 XR83 树不会被组级 `already_present` 探针跳过；后者在 `mem_cgroup_move_swap_account()` 成功迁移后，通过 swap type/offset 找到 zram slot，把组索引、同值页状态和 RAM/backing 统计迁移到新 CSS 序列。错误设备、序列或槽代际不修改状态。
+- 新增 `files/mm/smart_cache.c` 整体文件载荷和事务式 overlay，提供 `/sys/kernel/smart_cache/{enable,file,ratio,refault_distance,debug_log_enable}`。`file` 接受 `<fd>-<level>`，校验 fd、普通文件和级别 1–3，并用 RCU/xarray 旁表持有 inode 与页记录；回收钩子位于 `trylock_page()` 和 lock-owner 标记之后、references/unmap/pageout 之前，保护页走 `keep_locked`，确保页面锁和 lock-owner 状态被正确清理。XR 档读取 `memory.mctrl.level`：level 3 始终避让，level 2 仅在空闲页低于 high watermark 合计时避让。`enable` 默认关闭；`ratio` 和 `refault_distance` 当前只是系统兼容读写，不宣称复刻原厂比例或 refault 距离策略。overlay 同时检查 `include/trace/hooks/vmscan.h`，仅在基线缺少声明时才向 `mm.h` 补声明，避免重复 tracepoint。
+- SmartCache overlay 在 core preflight 验证全部锚点，应用时写入 Kconfig、Kbuild、vendor hook 声明/导出和 vmscan 调用点；新文件的 `.abk-orig` 使用 `sailboat_smart_cache` sentinel，rollback 删除载荷并恢复所有被改文件。扩展 mctrl、move_charge 和 SmartCache 的主机夹具、内容审计、step/smoke/rollback 覆盖。WSL/Clang 单元套件通过 1747 项检查；参考树 step audit、implementation audit、默认/XR smoke 均通过；本地 5.15 受影响对象编译和 config gate audit 通过。CNB 完整 ARM64 CFI/LTO（ThinLTO）构建通过：`cnb-tt4-1k8ptu39e`，release `local-48730a587d08`，构建提交 `8ac4339e`；产物 SHA-256 已核对，AnyKernel3 内伴侣为 v0.28.0。
+- 交付 [XR controller](tools/xr_zram_controller.sh) 与 [`system_perf_init` 补丁说明](docs/xr_system_perf_init_patch.md)：复用安全 provisioning helper，保持 attach → `zgroup_enable=1` → disksize → mkswap → swapon → `umrenable=1` 顺序，失败时只在 reset 确认排空后发布 `fallback`；helper 成功后的 `zgroup_enable`/backing 校验失败也进入同一 cleanup。ROM 源码未提供，原厂自动初始化仍未接通。NodeCache 无当前调用证据，继续延期；XRing 硬件后端明确排除。功能边界与待验收项见 [XR 分组回写](docs/xr_zram.md) 和 [套件核查](docs/survey_xr_memory_suite.md)。
 
 <a id="batch-83"></a>
 
@@ -8432,6 +8442,7 @@ suite 已覆盖的热点路径（fdtable/close_range/pid/slab/hugepage/io_uring/
 
 ## 附录：批次索引、候选、排除记录与禁区清单（原 `plan.md`）
 
+- [~] Batch 84：HyperOS 系统 ABI、mctrl 扩展、move_charge 重归属与 SmartCache 兼容层；主机审计、参考树审计、本地编译和 CNB 完整构建通过，真机验收待完成，见 [Batch 84](#batch-84)。
 - [~] Batch 83：XR 分组换页与安全 backing，静态门禁、独立 zram 真机 I/O 和普通/XR A/B 已通过，原厂自动接入与整机性能待验证，见 [Batch 83](#batch-83)。
 - [x] Batch 82：原厂 zram 诊断、伴侣 ExtM 持久属性和 XR 所有权保护，见 [Batch 82](#batch-82)。
 - [x] Batch 81：原厂 `dynamic_readahead` 双产物与 ROM ABI，替换 Batch 9-1/74，见 [Batch 81](#batch-81)。
