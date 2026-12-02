@@ -32,10 +32,13 @@ done
 awk '$1 ~ /\/zram0$/ {ok = 1} END {exit !ok}' /proc/swaps || fail 'production zram0 inactive'
 mem_avail_kb=$(awk '/^MemAvailable:/ {print $2; found = 1; exit} END {if (!found) exit 1}' /proc/meminfo)
 [ "$mem_avail_kb" -ge 1048576 ] || fail "insufficient MemAvailable for isolated test: ${mem_avail_kb} kB"
-zram0_used_before=$(awk '$1 ~ /\/zram0$/ {print $4; found = 1; exit} END {if (!found) exit 1}' /proc/swaps)
+swap_used() {
+    awk -v name="$1" '$1 ~ ("/" name "$") {print $4; found = 1; exit} END {if (!found) exit 1}' /proc/swaps
+}
+zram0_used_before=$(swap_used zram0)
 printf 'mem_available_kb=%s zram0_used_before_kb=%s\n' "$mem_avail_kb" "$zram0_used_before"
 
-id= sys= dev= loop= bound=0 swap=0 controls=0 pa= pb= ag= bg=
+id= sys= dev= loop= bound=0 swap=0 controls=0 pa= pb= ag= bg= measured=0
 work=$(mktemp -d /data/vendor/sailboat-xr-ab.XXXXXX)
 cleanup() {
     result=$?
@@ -69,11 +72,13 @@ cleanup() {
     fi
     [ -z "$ag" ] || rmdir -- "$ag" || result=1
     [ -z "$bg" ] || rmdir -- "$bg" || result=1
-    rm -f -- "$work/a.in" "$work/b.in" "$work/a.log" "$work/b.log" "$work/backing"
+    rm -f -- "$work/a.in" "$work/b.in" "$work/a.log" "$work/b.log" "$work/backing" || result=1
     rmdir -- "$work" || result=1
-    if [ "$result" = 0 ]; then
+    if [ "$result" = 0 ] && [ "$measured" = 1 ]; then
+        printf 'AB %s %s %s %s %s %s %s %s\n' "$mode" "$written" "$writeback_ns" "$a_ns" "$b_ns" "$access_reads" "$total_ns" "$count"
         printf 'PASS: XR A/B trial cleanup\n'
     else
+        [ "$result" != 0 ] || result=1
         printf 'Test failed or cleanup was incomplete (status %s)\n' "$result" >&2
     fi
     exit "$result"
@@ -156,12 +161,12 @@ b_swap=$(usage "$bg")
 [ "$a_swap" -ge 2080768 ] && [ "$a_swap" -le 2097152 ] || fail "group A pageout outside 508-512 pages: $a_swap"
 [ "$b_swap" -ge 2080768 ] && [ "$b_swap" -le 2097152 ] || fail "group B pageout outside 508-512 pages: $b_swap"
 printf 'pageout_bytes_a=%s pageout_bytes_b=%s\n' "$a_swap" "$b_swap"
-zram0_used_pageout=$(awk '$1 ~ /\/zram0$/ {print $4; found = 1; exit} END {if (!found) exit 1}' /proc/swaps)
-zram1_used_pageout=$(awk '$1 ~ /\/zram1$/ {print $4; found = 1; exit} END {if (!found) exit 1}' /proc/swaps)
+zram0_used_pageout=$(swap_used zram0)
+test_used_pageout=$(swap_used "zram$id")
 zram0_delta=$(awk -v a="$zram0_used_before" -v b="$zram0_used_pageout" 'BEGIN {d=a-b; if (d<0) d=-d; printf "%.0f\n", d}')
 [ "$zram0_delta" -le 4096 ] || fail "production zram0 changed during pageout: ${zram0_delta} KiB"
-[ "$zram1_used_pageout" -ge 3072 ] && [ "$zram1_used_pageout" -le 6144 ] || fail "unexpected test swap usage: ${zram1_used_pageout} KiB"
-printf 'isolation_pageout_zram0_delta_kb=%s zram1_used_kb=%s\n' "$zram0_delta" "$zram1_used_pageout"
+[ "$test_used_pageout" -ge 3072 ] && [ "$test_used_pageout" -le 6144 ] || fail "unexpected test swap usage: ${test_used_pageout} KiB"
+printf 'isolation_pageout_zram0_delta_kb=%s test_used_kb=%s\n' "$zram0_delta" "$test_used_pageout"
 
 if [ "$mode" = off ]; then
     printf '0\n' > "$umr"
@@ -206,15 +211,15 @@ case "$a_ns" in ''|*[!0-9]*) fail 'invalid worker A timing';; esac
 case "$b_ns" in ''|*[!0-9]*) fail 'invalid worker B timing';; esac
 [ "$access_reads" -ge 1023 ] && [ "$access_reads" -le 1024 ] || fail "demand access read outside 1023-1024 backing pages: $access_reads"
 [ "$((written - access_reads))" -le 1 ] || fail "more than one written page was not read back: $written vs $access_reads"
-zram0_used_after=$(awk '$1 ~ /\/zram0$/ {print $4; found = 1; exit} END {if (!found) exit 1}' /proc/swaps)
-zram1_used_after=$(awk '$1 ~ /\/zram1$/ {print $4; found = 1; exit} END {if (!found) exit 1}' /proc/swaps)
+zram0_used_after=$(swap_used zram0)
+test_used_after=$(swap_used "zram$id")
 zram0_delta_after=$(awk -v a="$zram0_used_before" -v b="$zram0_used_after" 'BEGIN {d=a-b; if (d<0) d=-d; printf "%.0f\n", d}')
 [ "$zram0_delta_after" -le 8192 ] || fail "production zram0 changed during trial: ${zram0_delta_after} KiB"
-[ "$zram1_used_after" -le 8192 ] || fail "non-test pages remained in zram1: ${zram1_used_after} KiB"
-printf 'isolation_final_zram0_delta_kb=%s zram1_used_kb=%s\n' "$zram0_delta_after" "$zram1_used_after"
-printf 'AB %s %s %s %s %s %s %s %s\n' "$mode" "$written" "$writeback_ns" "$a_ns" "$b_ns" "$access_reads" "$total_ns" "$count"
+[ "$test_used_after" -le 8192 ] || fail "non-test pages remained in $dev: ${test_used_after} KiB"
+printf 'isolation_final_zram0_delta_kb=%s test_used_kb=%s\n' "$zram0_delta_after" "$test_used_after"
 
 printf 'Q' >&3
 printf 'Q' >&4
 wait "$pa"; pa=
 wait "$pb"; pb=
+measured=1

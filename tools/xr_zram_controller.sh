@@ -32,10 +32,9 @@ cleanup_failure() {
     fi
     if [ "$status" -ne 2 ]; then
         printf '1\n' > "$sys/reset" || status=2
-        if [ "$(cat "$sys/backing_dev")" = none ] &&
-           [ "$(cat "$sys/zgroup_enable")" = 0 ]; then
-            losetup -d "$loop" || status=2
-        else
+        # The helper already armed loop autoclear before returning success.
+        if [ "$(cat "$sys/backing_dev")" != none ] ||
+           [ "$(cat "$sys/zgroup_enable")" != 0 ]; then
             status=2
         fi
     fi

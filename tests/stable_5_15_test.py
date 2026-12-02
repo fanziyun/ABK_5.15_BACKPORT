@@ -2041,6 +2041,18 @@ def test_config_tiers():
             text=True, capture_output=True)
         check("XR controller preserves bring-up order and safe rollback",
               controller.returncode == 0, controller.stdout + controller.stderr)
+    with tempfile.TemporaryDirectory() as tmp:
+        log = Path(tmp) / "trial.log"
+        report = Path(__file__).with_name("xr_zram_ab_report.py")
+        trials = [f"AB {mode} 1024 300 40 40 1024 380 1024\n"
+                  for mode in ("off", "on") * 13]
+        complete = "PASS: XR A/B trial cleanup\n"
+        for cleanup, expected in ((complete, 0), ("FAIL: swapoff failed\n", 1)):
+            log.write_text(complete.join(trials) + cleanup, encoding="utf-8")
+            result = subprocess.run([sys.executable, str(report), str(log)],
+                                    text=True, capture_output=True)
+            check("XR A/B report requires cleanup for every trial",
+                  result.returncode == expected, result.stdout + result.stderr)
     smart_cache = subprocess.run(
         [sys.executable, str(Path(__file__).with_name("smart_cache_overlay_test.py"))],
         text=True, capture_output=True)

@@ -33,19 +33,18 @@ extern u64 sailboat_xr_policy_level(struct mem_cgroup *memcg);
 
 struct sail_sc_inode_entry {
 	struct list_head retired;
-	struct inode *inode;
+	struct file *file;
 	u8 level;
 };
 
 struct sail_sc_request {
 	unsigned int fd;
-	struct inode *inode;
+	struct file *file;
 	struct sail_sc_inode_entry *new;
 	struct sail_sc_inode_entry *old;
 	u8 level;
 };
 
-static DEFINE_XARRAY(sail_sc_pages);
 static DEFINE_XARRAY(sail_sc_inodes);
 static DEFINE_MUTEX(sail_sc_policy_lock);
 static bool sail_sc_enable __read_mostly;
@@ -57,8 +56,6 @@ static struct kobject *sail_sc_kobj;
 static void sail_sc_should_reclaim(void *data, struct page *page, bool *skip)
 {
 	struct address_space *mapping;
-	struct sail_sc_inode_entry *inode_entry;
-	void *page_entry;
 
 	if (*skip || !READ_ONCE(sail_sc_enable))
 		return;
@@ -66,18 +63,9 @@ static void sail_sc_should_reclaim(void *data, struct page *page, bool *skip)
 	if (!mapping || !mapping->host)
 		return;
 	rcu_read_lock();
-	if (!READ_ONCE(sail_sc_enable))
-		goto out;
-	inode_entry = xa_load(&sail_sc_inodes, (unsigned long)mapping->host);
-	if (!inode_entry)
-		goto out;
-	page_entry = xa_load(&sail_sc_pages, (unsigned long)page);
-	if (!page_entry || !xa_is_value(page_entry) ||
-	    xa_to_value(page_entry) != inode_entry->level)
-		xa_store(&sail_sc_pages, (unsigned long)page,
-			 xa_mk_value(inode_entry->level), GFP_NOWAIT);
-	*skip = true;
-out:
+	if (READ_ONCE(sail_sc_enable) &&
+	    xa_load(&sail_sc_inodes, (unsigned long)mapping->host))
+		*skip = true;
 	rcu_read_unlock();
 	if (*skip && READ_ONCE(sail_sc_debug_log_enable))
 		pr_info_ratelimited("smart_cache: protect page=%px\n", page);
@@ -125,34 +113,6 @@ static void sail_sc_shrink_node_memcgs(void *data, struct mem_cgroup *memcg,
 }
 #endif
 
-static void sail_sc_page_free(void *data, struct page *page)
-{
-	rcu_read_lock();
-	if (READ_ONCE(sail_sc_enable))
-		xa_erase(&sail_sc_pages, (unsigned long)page);
-	rcu_read_unlock();
-}
-
-static void sail_sc_page_add(void *data, struct address_space *mapping,
-			     struct page *page, pgoff_t offset)
-{
-	struct sail_sc_inode_entry *entry;
-	unsigned long key;
-
-	rcu_read_lock();
-	if (!READ_ONCE(sail_sc_enable) || !mapping || !mapping->host)
-		goto out;
-	key = (unsigned long)mapping->host;
-	entry = xa_load(&sail_sc_inodes, key);
-	if (entry)
-		xa_store(&sail_sc_pages, (unsigned long)page,
-			 xa_mk_value(entry->level), GFP_NOWAIT);
-	else
-		xa_erase(&sail_sc_pages, (unsigned long)page);
-out:
-	rcu_read_unlock();
-}
-
 static void sail_sc_release_retired(struct list_head *retired)
 {
 	struct sail_sc_inode_entry *entry, *next;
@@ -161,7 +121,7 @@ static void sail_sc_release_retired(struct list_head *retired)
 		return;
 	synchronize_rcu();
 	list_for_each_entry_safe(entry, next, retired, retired) {
-		iput(entry->inode);
+		fput(entry->file);
 		kfree(entry);
 	}
 }
@@ -172,12 +132,10 @@ static void sail_sc_clear_locked(struct list_head *retired)
 	unsigned long index;
 
 	WRITE_ONCE(sail_sc_enable, false);
-	synchronize_rcu();
 	xa_for_each(&sail_sc_inodes, index, entry) {
 		xa_erase(&sail_sc_inodes, index);
 		list_add_tail(&entry->retired, retired);
 	}
-	xa_destroy(&sail_sc_pages);
 }
 
 static int sail_sc_parse_uint(const char **text, unsigned int *value)
@@ -229,7 +187,7 @@ static int sail_sc_parse_requests(const char *buf,
 		if (nr >= SAIL_SC_MAX_REQUESTS)
 			return -EINVAL;
 		requests[nr].fd = fd;
-		requests[nr].inode = NULL;
+		requests[nr].file = NULL;
 		requests[nr].new = NULL;
 		requests[nr].old = NULL;
 		requests[nr].level = level;
@@ -260,8 +218,8 @@ static void sail_sc_free_requests(struct sail_sc_request *requests,
 
 	for (i = 0; i < nr; i++) {
 		kfree(requests[i].new);
-		if (requests[i].inode)
-			iput(requests[i].inode);
+		if (requests[i].file)
+			fput(requests[i].file);
 	}
 	kfree(requests);
 }
@@ -279,14 +237,14 @@ static int sail_sc_apply_requests(struct sail_sc_request *requests,
 			ret = -ENOMEM;
 			goto free_requests;
 		}
-		requests[i].new->inode = requests[i].inode;
+		requests[i].new->file = requests[i].file;
 		requests[i].new->level = requests[i].level;
 	}
 
 	mutex_lock(&sail_sc_policy_lock);
 	for (i = 0; i < nr; i++) {
 		requests[i].old = xa_store(&sail_sc_inodes,
-					  (unsigned long)requests[i].inode,
+					  (unsigned long)file_inode(requests[i].file),
 					  requests[i].new, GFP_KERNEL);
 		if (xa_is_err(requests[i].old)) {
 			unsigned int j;
@@ -294,7 +252,7 @@ static int sail_sc_apply_requests(struct sail_sc_request *requests,
 			ret = xa_err(requests[i].old);
 			for (j = i; j > 0; j--) {
 				unsigned long key =
-					(unsigned long)requests[j - 1].inode;
+					(unsigned long)file_inode(requests[j - 1].file);
 				void *restored;
 
 				if (requests[j - 1].old)
@@ -369,12 +327,7 @@ static ssize_t sail_sc_file_store(struct kobject *kobj,
 			ret = -EINVAL;
 			goto free_requests;
 		}
-		requests[i].inode = igrab(inode);
-		if (!requests[i].inode) {
-			fdput(fd);
-			ret = -ENOENT;
-			goto free_requests;
-		}
+		requests[i].file = get_file(fd.file);
 		fdput(fd);
 	}
 	return sail_sc_apply_requests(requests, nr);
@@ -503,17 +456,10 @@ static int __init sail_sc_init(void)
 {
 	int ret;
 
-	ret = register_trace_android_vh_filemap_add_to_page_cache(
-		sail_sc_page_add, NULL);
-	if (ret)
-		goto fail;
-	ret = register_trace_android_vh_mm_free_page(sail_sc_page_free, NULL);
-	if (ret)
-		goto unregister_filemap;
 	ret = register_trace_android_vh_smart_cache_should_reclaim(
 		sail_sc_should_reclaim, NULL);
 	if (ret)
-		goto unregister_free;
+		return ret;
 #ifdef CONFIG_ZRAM_XR_GROUP
 	ret = register_trace_android_vh_shrink_node_memcgs(
 		sail_sc_shrink_node_memcgs, NULL);
@@ -545,12 +491,7 @@ unregister_memcg:
 unregister_should_reclaim:
 	unregister_trace_android_vh_smart_cache_should_reclaim(
 		sail_sc_should_reclaim, NULL);
-unregister_free:
-	unregister_trace_android_vh_mm_free_page(sail_sc_page_free, NULL);
-unregister_filemap:
-	unregister_trace_android_vh_filemap_add_to_page_cache(sail_sc_page_add, NULL);
 	tracepoint_synchronize_unregister();
-fail:
 	return ret;
 }
 

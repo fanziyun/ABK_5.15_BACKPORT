@@ -32,14 +32,14 @@ swapoff)
     rm "$MOCK_STATE/swap"
     printf 'swapoff\n' >> "$MOCK_STATE/log";;
 losetup)
-    [ "$1" = -d ] || exit 2
-    [ -f "$MOCK_STATE/bound" ] || exit 1
-    rm "$MOCK_STATE/bound"
-    printf 'detach\n' >> "$MOCK_STATE/log";;
+    printf 'detach\n' >> "$MOCK_STATE/log"
+    [ "$1" = -d ] && [ -f "$MOCK_STATE/bound" ] || exit 1
+    rm "$MOCK_STATE/bound";;
 mock_reset)
     [ "$MOCK_RESET_FAIL" = 0 ] || exit 1
     printf 'none\n' > "$1/backing_dev"
     printf '0\n' > "$1/zgroup_enable"
+    rm "$MOCK_STATE/bound"
     printf 'reset\n' >> "$MOCK_STATE/log";;
 esac
 '''
@@ -129,7 +129,7 @@ def main():
         assert (sys / "zgroup_enable").read_text().strip() == "0"
         assert not (state / "bound").exists()
         assert (private / "owner").read_text().split()[1] == "fallback"
-        assert "detach" in (state / "log").read_text()
+        assert (state / "log").read_text().splitlines() == ["bind", "reset"]
 
         result, state, private, sys, umr = run_case(base, "zgroup", zgroup_fail=True)
         assert result.returncode == 1, (result.returncode, result.stderr)
@@ -137,7 +137,7 @@ def main():
         assert (sys / "zgroup_enable").read_text().strip() == "0"
         assert not (state / "bound").exists()
         assert (private / "owner").read_text().split()[1] == "fallback"
-        assert "detach" in (state / "log").read_text()
+        assert (state / "log").read_text().splitlines() == ["bind", "reset"]
 
         result, state, private, sys, umr = run_case(base, "reset", mkswap_fail=True,
                                                      reset_fail=True)

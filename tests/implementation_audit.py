@@ -131,11 +131,11 @@ REQUIRED_CONTENT = {
         "sailboat_xr_name_get", "sailboat_xr_name_set",
     ],
     "core:xr_memcg_move_charge": [
-        "sailboat_xr_reassign_slot", "sailboat_xr_swap_moved",
+        "sailboat_xr_reassign_slot", "sailboat_xr_move_swap_charge",
         "index < zram->disksize / PAGE_SIZE",
         "zram_slot_lock(zram, index);", "slot->generation++;",
-        "swap_type_of(zram->disk->part0->bd_dev, 0)",
-        "sailboat_xr_swap_moved(entry, &from->css, &to->css);",
+        "si = get_swap_device(entry);", "put_swap_device(si);",
+        "!sailboat_xr_move_swap_charge(entry, old_id, new_id, &to->css)",
     ],
     "core:zram_comp_size_stats": [
         "static DEVICE_ATTR_RO(comp_size_stats);",
@@ -1834,8 +1834,12 @@ def run_tree(source):
                 problems.append("smart_cache reclaim hook does not use keep_locked")
             if payload.is_file():
                 text = payload.read_text()
-                if "fput(" in text or text.count("fdput(fd);") != 3:
-                    problems.append("smart_cache fdget/fdput lifetime is wrong")
+                if ("get_file(fd.file)" not in text or "fput(entry->file)" not in text
+                        or text.count("fdput(fd);") != 2 or "igrab(" in text):
+                    problems.append("smart_cache file lifetime is wrong")
+                if ("sail_sc_pages" in text or "register_trace_android_vh_mm_free_page" in text
+                        or "register_trace_android_vh_filemap_add_to_page_cache" in text):
+                    problems.append("smart_cache must not mutate a per-page index from trace hooks")
                 for needle in (
                     smart_cache.MARKER.decode(),
                     "__ATTR(enable,", "__ATTR(file,", "__ATTR(ratio,",

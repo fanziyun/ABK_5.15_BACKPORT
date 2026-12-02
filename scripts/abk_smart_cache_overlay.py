@@ -11,7 +11,7 @@ CONFIG = "SMART_CACHE"
 SOURCE = "mm/smart_cache.c"
 VMSCAN_HEADER = "include/trace/hooks/vmscan.h"
 PAYLOAD = Path(__file__).resolve().parents[1] / "files" / SOURCE
-PAYLOAD_SHA256 = "a3d35f8439c6908480b778c2bb9557ddb33670b211b1fef873e7974588f633a4"
+PAYLOAD_SHA256 = "e0e0ad08397e97c390264d76242415492b5500c926bff0653d43b47efb2fef0b"
 MARKER = b"/* sailboat_smart_cache */"
 SENTINEL = "sailboat_smart_cache: new file created by the module; delete on rollback\n"
 KCONFIG_ANCHOR = "\nendmenu\n"
@@ -70,13 +70,6 @@ HOOK_CALL_BLOCK = """\t\ttrace_android_vh_shrink_page_lock_owner_set(page);
 
 \t\tnr_pages = compound_nr(page);
 """
-FILEMAP_DECL = """DECLARE_HOOK(android_vh_filemap_add_to_page_cache,
-\tTP_PROTO(struct address_space *mapping, struct page *page,
-\t\tpgoff_t offset),
-\tTP_ARGS(mapping, page, offset));
-"""
-FILEMAP_EXPORT = "EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_filemap_add_to_page_cache);\n"
-FILEMAP_CALL = "trace_android_vh_filemap_add_to_page_cache(mapping, page, offset);"
 NEW_HOOK_DECL = "DECLARE_HOOK(android_vh_smart_cache_should_reclaim,"
 NEW_HOOK_EXPORT = "EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_smart_cache_should_reclaim);"
 NEW_HOOK_CALL = "trace_android_vh_smart_cache_should_reclaim("
@@ -104,6 +97,11 @@ def overlay(common_dir, defconfig, mode, *, preflight=False):
     if root.resolve(strict=True) != root:
         raise ValueError("redirected common directory")
 
+    target = _path(root, SOURCE)
+    backup = target.with_name(target.name + ".abk-orig")
+    if mode == "n" and not target.exists() and not backup.exists():
+        return "disabled"
+
     cfg_path = Path(defconfig).absolute()
     cfg = cfg_path.relative_to(root).as_posix()
     paths = {
@@ -113,9 +111,7 @@ def overlay(common_dir, defconfig, mode, *, preflight=False):
         VMSCAN_HEADER: _path(root, VMSCAN_HEADER),
         "drivers/android/vendor_hooks.c": _path(root, "drivers/android/vendor_hooks.c"),
         "mm/vmscan.c": _path(root, "mm/vmscan.c"),
-        "mm/filemap.c": _path(root, "mm/filemap.c"),
-        "mm/page_alloc.c": _path(root, "mm/page_alloc.c"),
-        SOURCE: _path(root, SOURCE),
+        SOURCE: target,
         cfg: _path(root, cfg),
     }
     if not paths[cfg].is_file():
@@ -128,8 +124,6 @@ def overlay(common_dir, defconfig, mode, *, preflight=False):
     vmscan_header = ctx.read(VMSCAN_HEADER)
     exports = ctx.read("drivers/android/vendor_hooks.c")
     vmscan = ctx.read("mm/vmscan.c")
-    filemap = ctx.read("mm/filemap.c")
-    page_alloc = ctx.read("mm/page_alloc.c")
 
     _exactly(config_text, KCONFIG_ANCHOR, 1, "missing or ambiguous mm/Kconfig anchor")
     _exactly(build_text, KBUILD_ANCHOR, 1, "missing or ambiguous mm/Makefile anchor")
@@ -137,14 +131,6 @@ def overlay(common_dir, defconfig, mode, *, preflight=False):
     _exactly(exports, HOOK_EXPORT_ANCHOR, 1, "missing or ambiguous hook export anchor")
     _exactly(exports, MEMCG_HOOK_EXPORT, 1, "missing or ambiguous memcg hook export")
     _exactly(vmscan, MEMCG_HOOK_CALL, 1, "missing or ambiguous memcg hook call")
-    _exactly(header, FILEMAP_DECL, 1, "missing or ambiguous filemap hook declaration")
-    _exactly(exports, FILEMAP_EXPORT, 1, "missing or ambiguous filemap hook export")
-    _exactly(filemap, FILEMAP_CALL, 1, "missing or ambiguous filemap hook call")
-    _exactly(page_alloc, "trace_android_vh_mm_free_page(", 2,
-             "missing or ambiguous page-free hook calls")
-
-    target = paths[SOURCE]
-    backup = target.with_name(target.name + ".abk-orig")
     parts = (
         KCONFIG in config_text,
         KBUILD in build_text,
@@ -188,8 +174,6 @@ def overlay(common_dir, defconfig, mode, *, preflight=False):
     if installed and (backup.read_bytes() != SENTINEL.encode()
                       or original_payload.count(MARKER) != 1):
         raise ValueError("foreign SmartCache source")
-    if not installed and mode == "n":
-        return "disabled"
 
     payload = PAYLOAD.read_bytes()
     if payload.count(MARKER) != 1:

@@ -4,10 +4,13 @@ import sys
 
 lines = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
 rows = []
+pending = None
 for line in lines:
     if line.startswith("AB "):
+        if pending is not None:
+            sys.exit("previous A/B trial did not complete cleanup")
         parts = line.split()
-        rows.append({
+        pending = {
             "mode": parts[1],
             "written": int(parts[2]),
             "writeback_ns": int(parts[3]),
@@ -16,8 +19,16 @@ for line in lines:
             "reads": int(parts[6]),
             "total_ns": int(parts[7]),
             "count": int(parts[8]),
-        })
-assert len(rows) == 26, f"expected warmup + 12 pairs, got {len(rows)}"
+        }
+    elif line == "PASS: XR A/B trial cleanup":
+        if pending is None:
+            sys.exit("A/B cleanup marker has no result")
+        rows.append(pending)
+        pending = None
+if pending is not None:
+    sys.exit("last A/B trial did not complete cleanup")
+if len(rows) != 26:
+    sys.exit(f"expected warmup + 12 completed pairs, got {len(rows)} completed trials")
 rows = rows[2:]
 assert len(rows) == 24
 assert [r["mode"] for r in rows[::2]] != [r["mode"] for r in rows[1::2]]

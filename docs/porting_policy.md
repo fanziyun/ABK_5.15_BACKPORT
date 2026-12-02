@@ -427,8 +427,8 @@ and drain anchors rewritten and reports `partial` on a tree Batch 71 already tou
 Batch 84's `xr_mctrl_policy` is a separate additive group over Batch 83's
 output, so an older XR83 tree cannot skip the new fields through Batch 83's
 group-level `already_present` probe. `xr_memcg_move_charge` depends on the same
-`sailboat_xr_owner()` anchor and adds the `swapops.h` include required by
-`swp_type()` / `swp_offset()`. Its declaration is emitted before
+`sailboat_xr_owner()` anchor and adds the swap headers needed for a live swap
+reference, the page offset and the atomic charge update. Its declaration is emitted before
 `mem_cgroup_move_swap_account()`, not beside the later Batch 83 declarations,
 because the call site precedes that block. The SmartCache file overlay likewise
 checks `include/trace/hooks/vmscan.h` before adding the memcg-hook declaration to

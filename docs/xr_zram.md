@@ -32,7 +32,7 @@ SmartCache 处理文件页缓存，NodeCache 处理 F2FS 节点缓存，两者�
 
 ### SmartCache 兼容层
 
-`SAIL_515_XR_ZRAM=1` 安装 `/sys/kernel/smart_cache/{enable,file,ratio,refault_distance,debug_log_enable}`。`enable` 默认 `0`；`file` 接受 `<fd>-<level>`，level 为 1–3，支持逗号、空白和混合分隔。写入时校验 fd、普通文件和级别，持有 inode 引用，并通过 RCU/xarray 旁表维护文件策略；page free 会清除页级缓存，回收时重新核对当前 mapping 的 inode level，文件策略移除或 mapping 改变后不会继续沿用旧标记，也不扩展公共 KMI。
+`SAIL_515_XR_ZRAM=1` 安装 `/sys/kernel/smart_cache/{enable,file,ratio,refault_distance,debug_log_enable}`。`enable` 默认 `0`；`file` 接受 `<fd>-<level>`，level 为 1–3，支持逗号、空白和混合分隔。策略表持有文件引用，保证 inode 和挂载在条目存续期间有效；卸载受保护文件所在卷前应先禁用 SmartCache。回收只读 RCU/xarray 策略表并检查当前 mapping 的 inode，不维护页级旁表，也不扩展公共 KMI。
 
 回收钩子在 `trylock_page()` 和 lock-owner 标记之后、references/unmap/pageout 之前执行，命中保护页时走 `keep_locked`，确保页面锁和 lock-owner 状态被正确清理。启用 XR 时，`memory.mctrl.level=3` 的组始终避让；level 2 仅在空闲页低于 high watermark 合计时避让；level 1 不跳过整个组。MGLRU 仍由 ROM 掌控，本实现不修改 `lru_gen/enabled`。
 
@@ -45,7 +45,7 @@ SmartCache 处理文件页缓存，NodeCache 处理 F2FS 节点缓存，两者�
 - `memory.xswapd.reclaim` 收三项 `mode MiB batchMiB`；复用 5.15 回收函数，模式 0/1 允许用 swap，2/3 不用 swap。单次目标上限 1024 MiB；0 批量用 4 MiB。这里移植了定向回收与 swap 选择，不等同原厂所有水位与匿名页筛选策略。
 - `memory.xswapd.swapout` 收 `百分比 同步标志`；标志 `0` 复用现有批量写盘池，`1` 只留一个 BIO 在途。`memory.xswapd.swapin` 收百分比，把目标组盘上压缩对象搬回 zsmalloc。百分比针对当前槽列表，覆盖指定组和直接子组；两种 I/O 均最多取 512 个候选/次。`quota` 按字节限制单次写出请求，按实际提交的 4 KiB 计；不是原厂后台日配额重置逻辑。`umrenable` 控制整条分组通路，起始关闭。
 - 系统 `MiuiMemcgSwapService` 已调用 `memory.mctrl.level/max/score/comp_ratio/wb_ratio/name`；这些字段按 CSS 序列存入 RCU 旁表，`name` 为包名字符串，其余为十进制 `u64`，不扩展公共 KMI。level 同时供 SmartCache 的组级回收避让使用。
-- 归属采自实际 swap 写页的 memcg，不取提交线程的组。按写入时的 CSS 序列维护组索引；`move_charge_at_immigrate` 成功迁移 swap charge 后，按 swap entry 将对应 slot 的组索引和 RAM/backing 统计迁移到新 CSS 序列。离线组的普通 fault 仍可读回，槽释放后清除记录。重压缩保持已有记录。XR 有额外的槽元数据和 backing 引用计数，普通设备不为其分配内存。
+- 归属采自实际 swap 写页的 memcg，不取提交线程的组。按写入时的 CSS 序列维护组索引；`move_charge_at_immigrate` 持有 PTE 锁时，以活跃 swap 引用定位并固定对应的 zram，在提交 swap charge 之前准备目标组；准备失败则该页保留原 charge 和 XR 归属，不建立半迁移状态。离线组的普通 fault 仍可读回，槽释放后清除记录。重压缩保持已有记录。XR 有额外的槽元数据和 backing 引用计数，普通设备不为其分配内存。
 - 锁顺序：XR 策略 mutex → zram IDR mutex → init_lock → slot lock → 分组 index spinlock。快照不持有 index 锁再取槽锁；更新时复核归属和槽代际。写完成才释放内存对象；预读失败保留 backing，和 demand read 共用 backing 块引用，最后一个读取结束前不复用块。reset 排空 I/O 后释放映射。
 
 ## 上机验收

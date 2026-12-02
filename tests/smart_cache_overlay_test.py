@@ -23,20 +23,18 @@ def populate(root):
         "mm/Kconfig": 'menu "mm"\n\nendmenu\n',
         "mm/Makefile": smart_cache.KBUILD_ANCHOR,
         "include/trace/hooks/mm.h": (
-            smart_cache.HOOK_DECL_ANCHOR + smart_cache.FILEMAP_DECL +
+            smart_cache.HOOK_DECL_ANCHOR +
             smart_cache.MEMCG_DECL_ANCHOR
         ),
         smart_cache.VMSCAN_HEADER: smart_cache.MEMCG_DECL,
         "drivers/android/vendor_hooks.c": (
-            smart_cache.HOOK_EXPORT_ANCHOR + smart_cache.FILEMAP_EXPORT +
+            smart_cache.HOOK_EXPORT_ANCHOR +
             smart_cache.MEMCG_HOOK_EXPORT + "\n"
         ),
         "mm/vmscan.c": (
             smart_cache.HOOK_CALL_ANCHOR +
             smart_cache.MEMCG_HOOK_CALL + "(memcg, &skip);\n"
         ),
-        "mm/filemap.c": smart_cache.FILEMAP_CALL + "\n",
-        "mm/page_alloc.c": "trace_android_vh_mm_free_page(page);\n" * 2,
     }
     for rel, text in files.items():
         path = root / rel
@@ -110,6 +108,17 @@ class SmartCacheOverlayTest(unittest.TestCase):
             self.assertEqual(snapshot(root), disabled)
         self.run_fixture(check)
 
+    def test_disabled_does_not_require_optional_anchors(self):
+        def check(root, cfg):
+            (root / "mm/Makefile").unlink()
+            (root / smart_cache.VMSCAN_HEADER).unlink()
+            before = snapshot(root)
+            for preflight in (False, True):
+                self.assertEqual(smart_cache.overlay(root, cfg, "n", preflight=preflight),
+                                 "disabled")
+            self.assertEqual(snapshot(root), before)
+        self.run_fixture(check)
+
     def test_missing_or_ambiguous_anchors_are_read_only(self):
         cases = (
             ("mm/Kconfig", smart_cache.KCONFIG_ANCHOR, ""),
@@ -119,8 +128,6 @@ class SmartCacheOverlayTest(unittest.TestCase):
             ("drivers/android/vendor_hooks.c", smart_cache.MEMCG_HOOK_EXPORT, ""),
             ("mm/vmscan.c", smart_cache.HOOK_CALL_ANCHOR, ""),
             ("mm/vmscan.c", smart_cache.MEMCG_HOOK_CALL, ""),
-            ("mm/filemap.c", smart_cache.FILEMAP_CALL, ""),
-            ("mm/page_alloc.c", "trace_android_vh_mm_free_page(page);\n", ""),
         )
         for rel, old, new in cases:
             with self.subTest(rel=rel):
@@ -280,8 +287,12 @@ class SmartCacheOverlayTest(unittest.TestCase):
 
     def test_payload_resource_management_invariants(self):
         source = smart_cache.PAYLOAD.read_text(encoding="utf-8")
-        self.assertNotIn("fput(", source)
-        self.assertEqual(source.count("fdput(fd);"), 3)
+        self.assertIn("get_file(fd.file)", source)
+        self.assertEqual(source.count("fdput(fd);"), 2)
+        self.assertNotIn("igrab(", source)
+        self.assertNotIn("sail_sc_pages", source)
+        self.assertNotIn("register_trace_android_vh_mm_free_page", source)
+        self.assertNotIn("register_trace_android_vh_filemap_add_to_page_cache", source)
         apply = source[source.index("static int sail_sc_apply_requests"):
                        source.index("static ssize_t sail_sc_file_store")]
         self.assertIn("kfree(requests);", apply)
@@ -289,21 +300,14 @@ class SmartCacheOverlayTest(unittest.TestCase):
                         apply.index("sail_sc_release_retired(&retired);"))
         self.assertIn("sail_sc_free_requests(requests, nr);", apply)
         reclaim = source[source.index("static void sail_sc_should_reclaim"):
-                         source.index("static void sail_sc_page_free")]
+                         source.index("static void sail_sc_release_retired")]
         self.assertIn("page_mapping(page)", reclaim)
         self.assertIn("mapping->host", reclaim)
         self.assertIn("xa_load(&sail_sc_inodes", reclaim)
         self.assertLess(reclaim.index("rcu_read_lock();"),
-                        reclaim.index("if (!READ_ONCE(sail_sc_enable))", reclaim.index("rcu_read_lock();")))
-        page_free = source[source.index("static void sail_sc_page_free"):
-                           source.index("static void sail_sc_page_add")]
-        self.assertIn("rcu_read_lock();", page_free)
-        self.assertIn("if (READ_ONCE(sail_sc_enable))", page_free)
-        self.assertIn("xa_erase(&sail_sc_pages", page_free)
+                        reclaim.index("xa_load(&sail_sc_inodes"))
         init = source[source.index("static int __init sail_sc_init"):]
         for hook in (
-            "android_vh_filemap_add_to_page_cache",
-            "android_vh_mm_free_page",
             "android_vh_smart_cache_should_reclaim",
             "android_vh_shrink_node_memcgs",
         ):
@@ -314,7 +318,7 @@ class SmartCacheOverlayTest(unittest.TestCase):
     def test_reclaim_revalidates_current_inode_policy(self):
         source = smart_cache.PAYLOAD.read_text(encoding="utf-8")
         reclaim = source[source.index("static void sail_sc_should_reclaim"):
-                         source.index("static void sail_sc_page_free")]
+                         source.index("static void sail_sc_release_retired")]
         prefix = r'''
 #include <assert.h>
 #include <stdbool.h>
@@ -327,27 +331,14 @@ struct page { struct address_space *mapping; };
 struct sail_sc_inode_entry { u8 level; };
 struct xarray { unsigned long key; void *slot; bool used; };
 #define READ_ONCE(value) (value)
-#define GFP_NOWAIT 0
-#define xa_mk_value(value) ((void *)(unsigned long)(value))
-#define xa_is_value(entry) ((entry) != NULL)
-#define xa_to_value(entry) ((unsigned long)(entry))
 static bool sail_sc_enable = true;
 static bool sail_sc_debug_log_enable;
-static struct xarray sail_sc_pages, sail_sc_inodes;
+static struct xarray sail_sc_inodes;
 static void rcu_read_lock(void) {}
 static void rcu_read_unlock(void) {}
 static void *xa_load(struct xarray *array, unsigned long key)
 {
     return array->used && array->key == key ? array->slot : NULL;
-}
-static void *xa_store(struct xarray *array, unsigned long key, void *value, int gfp)
-{
-    void *old = array->slot;
-    (void)gfp;
-    array->key = key;
-    array->slot = value;
-    array->used = true;
-    return old;
 }
 static struct address_space *page_mapping(struct page *page)
 {
@@ -367,19 +358,11 @@ int main(void)
     struct sail_sc_inode_entry entry = { .level = 2 };
     bool skip = false;
 
-    sail_sc_pages.key = (unsigned long)&page;
-    sail_sc_pages.slot = xa_mk_value(1);
-    sail_sc_pages.used = true;
     sail_sc_inodes.key = (unsigned long)&protected_inode;
     sail_sc_inodes.slot = &entry;
     sail_sc_inodes.used = true;
     sail_sc_should_reclaim(NULL, &page, &skip);
-    assert(skip && sail_sc_pages.slot == xa_mk_value(2));
-
-    skip = false;
-    sail_sc_pages.used = false;
-    sail_sc_should_reclaim(NULL, &page, &skip);
-    assert(skip && sail_sc_pages.slot == xa_mk_value(2));
+    assert(skip);
 
     skip = false;
     sail_sc_inodes.slot = NULL;
@@ -396,7 +379,7 @@ int main(void)
     entry.level = 3;
     skip = false;
     sail_sc_should_reclaim(NULL, &page, &skip);
-    assert(skip && sail_sc_pages.slot == xa_mk_value(3));
+    assert(skip);
 
     sail_sc_enable = false;
     skip = false;
@@ -432,7 +415,9 @@ int main(void)
 #include <stdint.h>
 #include <stdlib.h>
 typedef uint8_t u8;
-struct inode { int refs; };
+struct inode { int unused; };
+struct file { struct inode *inode; int refs; };
+static struct inode *file_inode(struct file *file) { return file->inode; }
 struct list_head { struct list_head *next, *prev; };
 struct xarray { unsigned long keys[8]; void *values[8]; int count; };
 #define GFP_KERNEL 0
@@ -482,10 +467,10 @@ static void kfree(void *ptr)
     live_allocations--;
     free(ptr);
 }
-static void iput(struct inode *inode)
+static void fput(struct file *file)
 {
-    assert(inode->refs > 0);
-    inode->refs--;
+    assert(file->refs > 0);
+    file->refs--;
 }
 static void *xa_store(struct xarray *array, unsigned long key, void *value, int gfp)
 {
@@ -530,59 +515,66 @@ static int xa_err(void *entry)
     (void)entry;
     return -ENOMEM;
 }
+'''
+        tests = r'''
 static void reset(void)
 {
     int i;
     watched_requests = NULL;
     requests_freed = false;
     store_calls = fail_at = 0;
-    for (i = 0; i < sail_sc_inodes.count; i++)
-        kfree(sail_sc_inodes.values[i]);
+    for (i = 0; i < sail_sc_inodes.count; i++) {
+        struct sail_sc_inode_entry *entry = sail_sc_inodes.values[i];
+        fput(entry->file);
+        kfree(entry);
+    }
     sail_sc_inodes.count = 0;
     assert(live_allocations == 0);
 }
-'''
-        tests = r'''
+
 int main(void)
 {
-    struct inode inode = { .refs = 0 };
+    struct inode inode = {0};
+    struct file file = { &inode, 0 }, next = { &inode, 0 };
     struct sail_sc_request *requests;
 
     reset();
     requests = calloc(2, sizeof(*requests));
     assert(requests);
     watched_requests = requests;
-    requests[0].inode = &inode;
+    requests[0].file = &file;
     requests[0].level = 1;
-    inode.refs++;
+    file.refs++;
     assert(sail_sc_apply_requests(requests, 1) == 0);
-    assert(requests_freed && inode.refs == 1);
+    assert(requests_freed && file.refs == 1);
     assert(live_allocations == 1 && sail_sc_inodes.count == 1);
 
     reset();
-    inode.refs = 0;
+    assert(!file.refs);
     requests = calloc(2, sizeof(*requests));
     assert(requests);
     watched_requests = requests;
-    requests[0].inode = &inode;
+    requests[0].file = &file;
     requests[0].level = 1;
-    requests[1].inode = &inode;
+    requests[1].file = &next;
     requests[1].level = 2;
-    inode.refs += 2;
+    file.refs++;
+    next.refs++;
     assert(sail_sc_apply_requests(requests, 2) == 0);
-    assert(requests_freed && inode.refs == 1);
+    assert(requests_freed && !file.refs && next.refs == 1);
     assert(live_allocations == 1 && sail_sc_inodes.count == 1);
     assert(((struct sail_sc_inode_entry *)sail_sc_inodes.values[0])->level == 2);
 
     reset();
     {
-        struct inode first = { .refs = 0 }, second = { .refs = 0 };
+        struct inode i1 = {0}, i2 = {0};
+        struct file first = { &i1, 0 }, second = { &i2, 0 };
         requests = calloc(2, sizeof(*requests));
         assert(requests);
         watched_requests = requests;
-        requests[0].inode = &first;
+        requests[0].file = &first;
         requests[0].level = 1;
-        requests[1].inode = &second;
+        requests[1].file = &second;
         requests[1].level = 2;
         first.refs++;
         second.refs++;
@@ -593,13 +585,13 @@ int main(void)
     }
     reset();
     {
-        struct inode duplicate = { .refs = 0 };
+        struct file duplicate = { &inode, 0 };
         int i;
         requests = calloc(3, sizeof(*requests));
         assert(requests);
         watched_requests = requests;
         for (i = 0; i < 3; i++) {
-            requests[i].inode = &duplicate;
+            requests[i].file = &duplicate;
             requests[i].level = i + 1;
             duplicate.refs++;
         }
@@ -643,15 +635,6 @@ static struct kobject test_kobj;
 static struct kobject *kernel_kobj = &test_kobj;
 static struct kobject *sail_sc_kobj;
 static const struct attribute_group sail_sc_attr_group = { 0 };
-static void sail_sc_page_add(void *data, struct address_space *mapping,
-                             struct page *page, pgoff_t offset)
-{
-    (void)data; (void)mapping; (void)page; (void)offset;
-}
-static void sail_sc_page_free(void *data, struct page *page)
-{
-    (void)data; (void)page;
-}
 static void sail_sc_should_reclaim(void *data, struct page *page, bool *skip)
 {
     (void)data; (void)page; (void)skip;
@@ -668,47 +651,29 @@ static int register_hook(int id)
     register_calls++;
     return register_calls == fail_register_at ? -ENOMEM : 0;
 }
-static int register_trace_android_vh_filemap_add_to_page_cache(
-    void (*fn)(void *, struct address_space *, struct page *, pgoff_t), void *data)
-{
-    (void)fn; (void)data; return register_hook(1);
-}
-static int register_trace_android_vh_mm_free_page(void (*fn)(void *, struct page *), void *data)
-{
-    (void)fn; (void)data; return register_hook(2);
-}
 static int register_trace_android_vh_smart_cache_should_reclaim(
     void (*fn)(void *, struct page *, bool *), void *data)
 {
-    (void)fn; (void)data; return register_hook(3);
+    (void)fn; (void)data; return register_hook(1);
 }
 static int register_trace_android_vh_shrink_node_memcgs(
     void (*fn)(void *, struct mem_cgroup *, bool *), void *data)
 {
-    (void)fn; (void)data; return register_hook(4);
+    (void)fn; (void)data; return register_hook(2);
 }
 static void record_unregister(int id)
 {
     unregister_order[unregister_calls++] = id;
 }
-static void unregister_trace_android_vh_filemap_add_to_page_cache(
-    void (*fn)(void *, struct address_space *, struct page *, pgoff_t), void *data)
-{
-    (void)fn; (void)data; record_unregister(1);
-}
-static void unregister_trace_android_vh_mm_free_page(void (*fn)(void *, struct page *), void *data)
-{
-    (void)fn; (void)data; record_unregister(2);
-}
 static void unregister_trace_android_vh_smart_cache_should_reclaim(
     void (*fn)(void *, struct page *, bool *), void *data)
 {
-    (void)fn; (void)data; record_unregister(3);
+    (void)fn; (void)data; record_unregister(1);
 }
 static void unregister_trace_android_vh_shrink_node_memcgs(
     void (*fn)(void *, struct mem_cgroup *, bool *), void *data)
 {
-    (void)fn; (void)data; record_unregister(4);
+    (void)fn; (void)data; record_unregister(2);
 }
 static void tracepoint_synchronize_unregister(void) { sync_calls++; }
 static struct kobject *kobject_create_and_add(const char *name, struct kobject *parent)
@@ -736,7 +701,7 @@ static void reset(void)
 int main(void)
 {
     int fail, i;
-    for (fail = 1; fail <= 4; fail++) {
+    for (fail = 1; fail <= 2; fail++) {
         reset();
         fail_register_at = fail;
         assert(sail_sc_init() == -ENOMEM);
@@ -749,16 +714,16 @@ int main(void)
     reset();
     fail_kobject = true;
     assert(sail_sc_init() == -ENOMEM);
-    assert(register_calls == 4 && unregister_calls == 4 && sync_calls == 1);
-    assert(unregister_order[0] == 4 && unregister_order[3] == 1);
+    assert(register_calls == 2 && unregister_calls == 2 && sync_calls == 1);
+    assert(unregister_order[0] == 2 && unregister_order[1] == 1);
     reset();
     fail_sysfs = true;
     assert(sail_sc_init() == -ENOMEM);
-    assert(register_calls == 4 && unregister_calls == 4 && sync_calls == 1);
+    assert(register_calls == 2 && unregister_calls == 2 && sync_calls == 1);
     assert(put_calls == 1);
     reset();
     assert(sail_sc_init() == 0);
-    assert(register_calls == 4 && unregister_calls == 0 && sync_calls == 0);
+    assert(register_calls == 2 && unregister_calls == 0 && sync_calls == 0);
     return 0;
 }
 '''

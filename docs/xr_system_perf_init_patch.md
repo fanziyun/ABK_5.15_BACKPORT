@@ -17,15 +17,15 @@
 
 ```sh
 /system_ext/bin/xr_zram_controller.sh \
-    zram0 /data/extm/configured_file 6144 15560764
+    zram0 /data/extm/configured_file 6144 15360
 ```
 
-参数依次为 zram 设备、原厂配置路径、backing MiB、zram MiB。配置文件只作为策略输入，controller 不修改原厂 `/data/extm` 权限。ROM 安装 controller 与 provisioning helper 时应设置为 `0755`，因为 controller 要求 helper 可执行。
+参数依次为 zram 设备、原厂配置路径、backing MiB、zram MiB。示例为 6 GiB backing 和 15 GiB zram；ROM 配置若使用 KiB 或字节，须先换算为 MiB。配置文件只作为策略输入，controller 不修改原厂 `/data/extm` 权限。ROM 安装 controller 与 provisioning helper 时应设置为 `0755`，因为 controller 要求 helper 可执行。
 
 ## 失败与回退
 
 - provisioning 失败：helper 发布同 boot_id 的 `fallback`，ROM 可走 RAM-only。
-- `disksize`、`mkswap` 或 `swapon` 失败：controller 先 swapoff（如需要），reset zram，确认 `backing_dev=none`、`zgroup_enable=0` 后才 detach loop，并发布 `fallback`。
+- `disksize`、`mkswap` 或 `swapon` 失败：controller 先 swapoff（如需要），reset zram，确认 `backing_dev=none`、`zgroup_enable=0` 后发布 `fallback`。helper 已设置 autoclear，最后一个引用释放时 loop 自动解绑；controller 不重复 detach。
 - reset 未完成：返回状态 2，保留 loop 绑定，明确禁止 RAM-only 回退。
 - 不允许第二个 daemon 在 zram0 已启用后抢占或重配。
 

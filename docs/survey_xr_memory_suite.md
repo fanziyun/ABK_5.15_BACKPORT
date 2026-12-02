@@ -37,8 +37,8 @@
 
 当前回移只复用系统已经调用的 `/sys/kernel/smart_cache/*` 契约：
 
-- `file` 接收 `<fd>-<level>`，校验普通文件并持有 inode 引用；
-- 文件策略和页记录使用 RCU/xarray 旁表，不扩展公共结构；
+- `file` 接收 `<fd>-<level>`，校验普通文件并持有文件引用，固定 inode 及其挂载；
+- 文件策略使用 RCU/xarray 旁表，回收时只读查询当前 inode，不维护额外页记录，也不扩展公共结构；
 - 回收判断放在 `trylock_page()` 和 lock-owner 标记之后、references/unmap/pageout 之前，保护页走 `keep_locked`，确保页面锁和 lock-owner 状态被正确清理；
 - XR 档额外读取 `memory.mctrl.level`，level 3 始终避让，level 2 仅在 low free 条件下避让；
 - `enable` 默认关闭；`ratio` 和 `refault_distance` 仅是兼容读写，不宣称实现原厂比例或距离策略。
