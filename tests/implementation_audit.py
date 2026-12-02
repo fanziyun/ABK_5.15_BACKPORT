@@ -1847,7 +1847,7 @@ def run_tree(source):
                     "sail_sc_parse_requests", "sailboat_xr_policy_level",
                     "trace_android_vh_smart_cache_should_reclaim",
                     "#include <linux/file.h>", "page_mapping(page)",
-                    "xa_load(&sail_sc_inodes", "kfree(requests);",
+                    "xa_load(&sail_sc_inodes", "kvcalloc(capacity,", "kvfree(requests);",
                     "sail_sc_release_retired(&retired);",
                 ):
                     if needle not in text:

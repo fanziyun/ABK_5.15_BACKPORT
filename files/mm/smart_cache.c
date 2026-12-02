@@ -29,7 +29,6 @@ extern u64 sailboat_xr_policy_level(struct mem_cgroup *memcg);
 #endif
 
 #define SAIL_SC_MAX_LEVEL		3U
-#define SAIL_SC_MAX_REQUESTS		(PAGE_SIZE / 4 + 1)
 
 struct sail_sc_inode_entry {
 	struct list_head retired;
@@ -166,7 +165,7 @@ static bool sail_sc_space(char ch)
 
 static int sail_sc_parse_requests(const char *buf,
 				  struct sail_sc_request *requests,
-				  unsigned int *nr_requests)
+				  unsigned int capacity, unsigned int *nr_requests)
 {
 	const char *p = buf;
 	unsigned int nr = 0;
@@ -184,7 +183,7 @@ static int sail_sc_parse_requests(const char *buf,
 		if (sail_sc_parse_uint(&p, &level) || !level ||
 		    level > SAIL_SC_MAX_LEVEL || fd > INT_MAX)
 			return -EINVAL;
-		if (nr >= SAIL_SC_MAX_REQUESTS)
+		if (nr >= capacity)
 			return -EINVAL;
 		requests[nr].fd = fd;
 		requests[nr].file = NULL;
@@ -221,7 +220,7 @@ static void sail_sc_free_requests(struct sail_sc_request *requests,
 		if (requests[i].file)
 			fput(requests[i].file);
 	}
-	kfree(requests);
+	kvfree(requests);
 }
 
 static int sail_sc_apply_requests(struct sail_sc_request *requests,
@@ -274,7 +273,7 @@ static int sail_sc_apply_requests(struct sail_sc_request *requests,
 		if (requests[i].old)
 			list_add_tail(&requests[i].old->retired, &retired);
 	}
-	kfree(requests);
+	kvfree(requests);
 	sail_sc_release_retired(&retired);
 	return 0;
 
@@ -289,10 +288,10 @@ static ssize_t sail_sc_file_store(struct kobject *kobj,
 {
 	struct sail_sc_request *requests;
 	char *copy;
-	unsigned int i, nr = 0;
+	unsigned int i, capacity, nr = 0;
 	int ret;
 
-	if (!count)
+	if (count < 3)
 		return -EINVAL;
 	if (count > PAGE_SIZE)
 		return -E2BIG;
@@ -305,12 +304,14 @@ static ssize_t sail_sc_file_store(struct kobject *kobj,
 		kfree(copy);
 		return -EINVAL;
 	}
-	requests = kcalloc(SAIL_SC_MAX_REQUESTS, sizeof(*requests), GFP_KERNEL);
+	/* sailboat_smart_cache: n requests need at least 4n - 1 bytes. */
+	capacity = (count + 1) / 4;
+	requests = kvcalloc(capacity, sizeof(*requests), GFP_KERNEL);
 	if (!requests) {
 		kfree(copy);
 		return -ENOMEM;
 	}
-	ret = sail_sc_parse_requests(copy, requests, &nr);
+	ret = sail_sc_parse_requests(copy, requests, capacity, &nr);
 	kfree(copy);
 	if (ret)
 		goto free_requests;
@@ -330,7 +331,8 @@ static ssize_t sail_sc_file_store(struct kobject *kobj,
 		requests[i].file = get_file(fd.file);
 		fdput(fd);
 	}
-	return sail_sc_apply_requests(requests, nr);
+	ret = sail_sc_apply_requests(requests, nr);
+	return ret ? ret : (ssize_t)count;
 
 invalid:
 	ret = -EINVAL;

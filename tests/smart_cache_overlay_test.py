@@ -100,6 +100,15 @@ class SmartCacheOverlayTest(unittest.TestCase):
 
             self.assertEqual(smart_cache.overlay(root, cfg, "y"), "y")
             self.assertEqual(snapshot(root), installed)
+
+            target = root / smart_cache.SOURCE
+            target.write_bytes(installed[smart_cache.SOURCE] + b"\n")
+            previous = snapshot(root)
+            self.assertEqual(smart_cache.overlay(root, cfg, "y", preflight=True), "ready")
+            self.assertEqual(snapshot(root), previous)
+            self.assertEqual(smart_cache.overlay(root, cfg, "y"), "y")
+            self.assertEqual(snapshot(root), installed)
+
             self.assertEqual(smart_cache.overlay(root, cfg, "n"), "n")
             disabled = snapshot(root)
             self.assertIn(b"CONFIG_SMART_CACHE=n\n", disabled[DEFCONFIG])
@@ -295,8 +304,8 @@ class SmartCacheOverlayTest(unittest.TestCase):
         self.assertNotIn("register_trace_android_vh_filemap_add_to_page_cache", source)
         apply = source[source.index("static int sail_sc_apply_requests"):
                        source.index("static ssize_t sail_sc_file_store")]
-        self.assertIn("kfree(requests);", apply)
-        self.assertLess(apply.index("kfree(requests);"),
+        self.assertIn("kvfree(requests);", apply)
+        self.assertLess(apply.index("kvfree(requests);"),
                         apply.index("sail_sc_release_retired(&retired);"))
         self.assertIn("sail_sc_free_requests(requests, nr);", apply)
         reclaim = source[source.index("static void sail_sc_should_reclaim"):
@@ -399,24 +408,40 @@ int main(void)
     @unittest.skipUnless(CC, "needs a host C compiler")
     def test_request_apply_refcounts_and_rollback(self):
         source = smart_cache.PAYLOAD.read_text(encoding="utf-8")
-        structs = source[source.index("struct sail_sc_inode_entry {"):
+        structs = source[source.index("#define SAIL_SC_MAX_LEVEL"):
                          source.index("\n\nstatic DEFINE_XARRAY")]
         release = source[source.index("static void sail_sc_release_retired"):
                          source.index("static void sail_sc_clear_locked")]
-        free_requests = source[source.index("static void sail_sc_free_requests"):
-                               source.index("static int sail_sc_apply_requests")]
-        apply = source[source.index("static int sail_sc_apply_requests"):
-                       source.index("static ssize_t sail_sc_file_store")]
+        parser_and_store = source[source.index("static int sail_sc_parse_uint"):
+                                  source.index("static ssize_t sail_sc_enable_show")]
         prefix = r'''
 #include <assert.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
+#define PAGE_SIZE 4096
+#define S_ISREG(mode) ((mode) == 1)
 typedef uint8_t u8;
-struct inode { int unused; };
+struct kobject;
+struct kobj_attribute;
+struct inode { int i_mode; };
 struct file { struct inode *inode; int refs; };
+struct fd { struct file *file; };
+static struct file *fd_files[10];
+static void fput(struct file *file);
+static struct file *get_file(struct file *file) { file->refs++; return file; }
+static struct fd fdget(unsigned int fd)
+{
+    struct file *file = fd < sizeof(fd_files) / sizeof(fd_files[0]) ? fd_files[fd] : NULL;
+
+    return (struct fd){ .file = file ? get_file(file) : NULL };
+}
+static void fdput(struct fd fd) { fput(fd.file); }
 static struct inode *file_inode(struct file *file) { return file->inode; }
 struct list_head { struct list_head *next, *prev; };
 struct xarray { unsigned long keys[8]; void *values[8]; int count; };
@@ -443,6 +468,7 @@ static int sail_sc_policy_lock;
 static void *watched_requests;
 static bool requests_freed;
 static int live_allocations, store_calls, fail_at;
+static size_t request_capacity;
 static void mutex_lock(int *lock) { (void)lock; }
 static void mutex_unlock(int *lock) { (void)lock; }
 static void synchronize_rcu(void) {}
@@ -454,6 +480,12 @@ static void *kzalloc(size_t size, int gfp)
     assert(ptr);
     live_allocations++;
     return ptr;
+}
+static void *kmalloc(size_t size, int gfp) { return kzalloc(size, gfp); }
+static void *kvcalloc(size_t count, size_t size, int gfp)
+{
+    request_capacity = count;
+    return kzalloc(count * size, gfp);
 }
 static void kfree(void *ptr)
 {
@@ -467,6 +499,7 @@ static void kfree(void *ptr)
     live_allocations--;
     free(ptr);
 }
+static void kvfree(void *ptr) { kfree(ptr); }
 static void fput(struct file *file)
 {
     assert(file->refs > 0);
@@ -601,13 +634,47 @@ int main(void)
         assert(live_allocations == 0 && sail_sc_inodes.count == 0);
     }
     reset();
+    {
+        const char single[] = "7-2\n";
+        const char batch[] = "7-1,8-3";
+        const char invalid[] = "7-2,10-1\n";
+        const char nonregular[] = "9-1";
+        struct inode second_inode = { .i_mode = 1 }, other_inode = {0};
+        struct file second = { &second_inode, 0 }, other = { &other_inode, 0 };
+        struct sail_sc_inode_entry *entry;
+
+        inode.i_mode = 1;
+        fd_files[7] = &file;
+        fd_files[8] = &second;
+        fd_files[9] = &other;
+        fail_at = 1;
+        assert(sail_sc_file_store(NULL, NULL, single, sizeof(single) - 1) == -ENOMEM);
+        assert(!file.refs && !sail_sc_inodes.count && !live_allocations);
+        fail_at = 0;
+        assert(sail_sc_file_store(NULL, NULL, single, sizeof(single) - 1) == sizeof(single) - 1);
+        assert(request_capacity == 1 && file.refs == 1 && sail_sc_inodes.count == 1);
+        entry = sail_sc_inodes.values[0];
+        assert(entry->file == &file && entry->level == 2);
+        assert(sail_sc_file_store(NULL, NULL, batch, sizeof(batch) - 1) == sizeof(batch) - 1);
+        assert(request_capacity == 2);
+        assert(sail_sc_file_store(NULL, NULL, invalid, sizeof(invalid) - 1) == -EINVAL);
+        assert(sail_sc_file_store(NULL, NULL, nonregular, sizeof(nonregular) - 1) == -EINVAL);
+        assert(!other.refs && file.refs == 1 && second.refs == 1);
+        assert(sail_sc_inodes.count == 2 && live_allocations == 2);
+        entry = sail_sc_inodes.values[0];
+        assert(entry->file == &file && entry->level == 1);
+        entry = sail_sc_inodes.values[1];
+        assert(entry->file == &second && entry->level == 3);
+        reset();
+        assert(!file.refs && !second.refs);
+    }
     return 0;
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "request_test.c"
             exe = Path(tmp) / "request_test"
-            path.write_text(prefix + structs + "\n" + release + free_requests + apply + tests,
+            path.write_text(prefix + structs + "\n" + release + parser_and_store + tests,
                             encoding="utf-8")
             subprocess.run([CC, "-std=c11", "-Wall", "-Werror", "-o", str(exe), str(path)],
                            check=True, timeout=30)
@@ -740,6 +807,8 @@ int main(void)
         source = smart_cache.PAYLOAD.read_text(encoding="utf-8")
         request = source[source.index("struct sail_sc_request {"):
                          source.index("\n\nstatic DEFINE_XARRAY")]
+        limits = source[source.index("#define SAIL_SC_MAX_LEVEL"):
+                        source.index("struct sail_sc_inode_entry {")]
         parser = source[source.index("static int sail_sc_parse_uint"):
                         source.index("static void sail_sc_free_requests")]
         prefix = r'''
@@ -752,8 +821,6 @@ int main(void)
 typedef uint8_t u8;
 struct inode { int unused; };
 struct sail_sc_inode_entry;
-#define SAIL_SC_MAX_LEVEL 3U
-#define SAIL_SC_MAX_REQUESTS (4096 / 4 + 1)
 '''
         tests = r'''
 int main(void)
@@ -761,31 +828,32 @@ int main(void)
     struct sail_sc_request requests[8];
     unsigned int nr;
 
-    assert(sail_sc_parse_requests("3-1", requests, &nr) == 0);
+    assert(sail_sc_parse_requests("3-1", requests, 8, &nr) == 0);
     assert(nr == 1 && requests[0].fd == 3 && requests[0].level == 1);
-    assert(sail_sc_parse_requests("3-1,4-2\n", requests, &nr) == 0);
+    assert(sail_sc_parse_requests("3-1,4-2\n", requests, 8, &nr) == 0);
     assert(nr == 2 && requests[1].fd == 4 && requests[1].level == 2);
-    assert(sail_sc_parse_requests("3-1 4-2\t5-3", requests, &nr) == 0);
+    assert(sail_sc_parse_requests("3-1,4-2", requests, 1, &nr) == -EINVAL);
+    assert(sail_sc_parse_requests("3-1 4-2\t5-3", requests, 8, &nr) == 0);
     assert(nr == 3 && requests[2].fd == 5 && requests[2].level == 3);
-    assert(sail_sc_parse_requests(" 3-1 , 4-2 ", requests, &nr) == 0 && nr == 2);
-    assert(sail_sc_parse_requests("", requests, &nr) == -EINVAL);
-    assert(sail_sc_parse_requests("3-0", requests, &nr) == -EINVAL);
-    assert(sail_sc_parse_requests("3-4", requests, &nr) == -EINVAL);
-    assert(sail_sc_parse_requests("x-1", requests, &nr) == -EINVAL);
-    assert(sail_sc_parse_requests("3-1,", requests, &nr) == -EINVAL);
-    assert(sail_sc_parse_requests(",3-1", requests, &nr) == -EINVAL);
-    assert(sail_sc_parse_requests("3-1,,4-2", requests, &nr) == -EINVAL);
-    assert(sail_sc_parse_requests("-1-1", requests, &nr) == -EINVAL);
-    assert(sail_sc_parse_requests("2147483648-1", requests, &nr) == -EINVAL);
-    assert(sail_sc_parse_requests("3-1x", requests, &nr) == -EINVAL);
-    assert(sail_sc_parse_requests("3-1-2", requests, &nr) == -EINVAL);
+    assert(sail_sc_parse_requests(" 3-1 , 4-2 ", requests, 8, &nr) == 0 && nr == 2);
+    assert(sail_sc_parse_requests("", requests, 8, &nr) == -EINVAL);
+    assert(sail_sc_parse_requests("3-0", requests, 8, &nr) == -EINVAL);
+    assert(sail_sc_parse_requests("3-4", requests, 8, &nr) == -EINVAL);
+    assert(sail_sc_parse_requests("x-1", requests, 8, &nr) == -EINVAL);
+    assert(sail_sc_parse_requests("3-1,", requests, 8, &nr) == -EINVAL);
+    assert(sail_sc_parse_requests(",3-1", requests, 8, &nr) == -EINVAL);
+    assert(sail_sc_parse_requests("3-1,,4-2", requests, 8, &nr) == -EINVAL);
+    assert(sail_sc_parse_requests("-1-1", requests, 8, &nr) == -EINVAL);
+    assert(sail_sc_parse_requests("2147483648-1", requests, 8, &nr) == -EINVAL);
+    assert(sail_sc_parse_requests("3-1x", requests, 8, &nr) == -EINVAL);
+    assert(sail_sc_parse_requests("3-1-2", requests, 8, &nr) == -EINVAL);
     return 0;
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "parser_test.c"
             exe = Path(tmp) / "parser_test"
-            path.write_text(prefix + request + "\n" + parser + tests, encoding="utf-8")
+            path.write_text(prefix + limits + request + "\n" + parser + tests, encoding="utf-8")
             subprocess.run([CC, "-std=c11", "-Wall", "-Werror", "-o", str(exe), str(path)],
                            check=True, timeout=30)
             subprocess.run([str(exe)], check=True, timeout=10)
