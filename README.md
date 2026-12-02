@@ -67,13 +67,13 @@ Batch 44 起不再支持 `5.15.167 / .178 / .194` 三个发布基线 —— 本�
 填入 `custom_external_modules`（CI 按输入顺序执行，均位于 `after_patch` 阶段）：
 
 ```
-set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_backport_core;after_patch|set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_perf_backport;after_patch|set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_display_fix;after_patch
+set:https://github.com/fanziyun/Sailboat_kernel_5.15.git#stable_backport_core;after_patch|set:https://github.com/fanziyun/Sailboat_kernel_5.15.git#stable_perf_backport;after_patch|set:https://github.com/fanziyun/Sailboat_kernel_5.15.git#stable_display_fix;after_patch
 ```
 
 仅单模块：
 
 ```
-set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_display_fix;after_patch
+set:https://github.com/fanziyun/Sailboat_kernel_5.15.git#stable_display_fix;after_patch
 ```
 ### 2. 可选
 
@@ -96,7 +96,7 @@ set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_display_fix;after_p
 - `/sys/module/page_alloc/parameters/abk_gfp_fastfail*` —— 高阶分配快速失败
 - `/sys/module/cpufreq_schedutil/parameters/abk_sf_*` / `abk_sc_*` —— 智能调频下限与上限
 - `/sys/module/dynamic_readahead/parameters/{enable,fault_around}` —— 原厂动态预读开关和 ROM 的 UID 接口（默认 `SAIL_515_DYNAMIC_READAHEAD=y`；`m` 仅用于已配对内核的测试）
-- `/proc/iorap_node/collect` —— 原厂 V3 版本和计数（显式以 `ABK_515_IORAP2=y` 内建，`m` 仅供匹配内核的测试模块）
+- `/proc/iorap_node/collect` —— 原厂版本和计数（`ABK_515_IORAP2` 默认 `y`，`n` 关闭，`m` 仅供匹配内核的测试模块）
 - `zram.abk_comp_algo` / `zram.abk_lock_algo` / `zram.abk_recomp_algo` —— 算法锁
 - `vm.kcompressd` —— 卸载线程软上限
 

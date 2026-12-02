@@ -61,4 +61,34 @@ struct iorap2_v3_range {
 	__le32 end_page_exclusive;
 };
 
+struct iorap2_legacy_key {
+	__le32 uid;
+	__le32 reserved;
+	char package[IORAP2_V3_NAME_BYTES];
+};
+
+struct iorap2_legacy_size {
+	struct iorap2_legacy_key key;
+	__le64 total_bytes;
+};
+
+struct iorap2_legacy_record {
+	struct iorap2_legacy_key key;
+	__le32 file_count;
+	__le32 reserved;
+	__le64 total_bytes;
+	__u8 payload[];
+};
+
+struct iorap2_legacy_seq_file {
+	__le64 mtime_sec;
+	__u8 metadata[16];
+	__le32 page_count;
+	__le32 reserved0;
+	char path[IORAP2_V3_NAME_BYTES];
+	__le32 bitmap_words;
+	__le32 reserved1;
+	__le64 bitmap[];
+};
+
 #endif

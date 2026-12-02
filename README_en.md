@@ -73,13 +73,13 @@ Put this into `custom_external_modules` (CI runs entries in input order, all at
 `after_patch`):
 
 ```
-set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_backport_core;after_patch|set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_perf_backport;after_patch|set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_display_fix;after_patch
+set:https://github.com/fanziyun/Sailboat_kernel_5.15.git#stable_backport_core;after_patch|set:https://github.com/fanziyun/Sailboat_kernel_5.15.git#stable_perf_backport;after_patch|set:https://github.com/fanziyun/Sailboat_kernel_5.15.git#stable_display_fix;after_patch
 ```
 
 Single child only:
 
 ```
-set:https://github.com/fanziyun/ABK_5.15_BACKPORT.git#stable_display_fix;after_patch
+set:https://github.com/fanziyun/Sailboat_kernel_5.15.git#stable_display_fix;after_patch
 ```
 
 ### 2. Optional
@@ -105,7 +105,7 @@ Knobs:
 - `/sys/module/cpufreq_schedutil/parameters/abk_sf_*` / `abk_sc_*` — smart-freq
   floor and cap
 - `/sys/module/dynamic_readahead/parameters/{enable,fault_around}` — stock switch and ROM-owned UID interface (default `SAIL_515_DYNAMIC_READAHEAD=y`; `m` is only for paired-kernel tests)
-- `/proc/iorap_node/collect` — stock V3 handshake and counters (`ABK_515_IORAP2=y` builds in, `m` is for matching-kernel module tests)
+- `/proc/iorap_node/collect` — stock version and counters (`ABK_515_IORAP2` defaults to `y`; `n` disables it, and `m` is for matching-kernel module tests)
 - `zram.abk_comp_algo` / `zram.abk_lock_algo` / `zram.abk_recomp_algo` — the
   compressor lock
 - `vm.kcompressd` — the offload thread's soft limit

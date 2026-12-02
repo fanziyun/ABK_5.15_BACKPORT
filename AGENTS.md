@@ -424,9 +424,9 @@ The rationale, the marker gate, and the `.abk-orig` snapshot/rollback convention
 are documented in `files/README.md`. Any further payload file needs the same
 justification — a shape an anchor can express belongs in a `PatchGroup`, not here.
 
-`files/drivers/misc/iorap2.c` and `iorap2_v3.h` provide the opt-in native
-HyperOS V3 driver. `ABK_515_IORAP2=m` is for a matching-kernel module test;
-`ABK_515_IORAP2=y` builds the same source in. The overlay and rollback must
+`files/drivers/misc/iorap2.c` and `iorap2_v3.h` provide the native HyperOS
+IORAP2 driver. `ABK_515_IORAP2` defaults to built-in (`y`); `m` is for a
+matching-kernel module test and `n` opts out. The overlay and rollback must
 keep both sources, Kconfig, Kbuild and defconfig in sync.
 
 `files/mm/dynamic_readahead.c` is the native-name HyperOS driver.

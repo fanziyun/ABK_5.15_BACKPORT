@@ -15,12 +15,12 @@ are overlaid when a new translation unit or a full revert requires it:
   hash-pinned and all anchors are checked before any write. Its `.abk-orig`
   sentinel deletes the new file on rollback; every modified original is restored.
 
-- `drivers/misc/iorap2.c` and `iorap2_v3.h` — the opt-in native HyperOS V3
-  collector and its wire ABI. `scripts/abk_iorap2_overlay.py` installs both
-  files and updates `drivers/misc/Kconfig`, `drivers/misc/Makefile`, and the
-  in-tree defconfig. `ABK_515_IORAP2=m` builds a matching-kernel test module;
-  `ABK_515_IORAP2=y` builds it in. The rollback sentinel deletes the two new
-  files and restores the existing files.
+- `drivers/misc/iorap2.c` and `iorap2_v3.h` — the native HyperOS collector
+  and its V3 and legacy preread ABIs. `scripts/abk_iorap2_overlay.py` installs
+  both files and updates `drivers/misc/Kconfig`, `drivers/misc/Makefile`, and
+  the in-tree defconfig. `ABK_515_IORAP2` defaults to built-in (`y`); `m` builds
+  a matching-kernel test module and `n` opts out. The rollback sentinel
+  deletes the two new files and restores the existing files.
 
 - `drivers/input/moon_kmsg.c` — the power-key kernel-log dump handler.  It is a
   new driver file (`abk_stable_backport_overlay_moon_kmsg()`), so the function

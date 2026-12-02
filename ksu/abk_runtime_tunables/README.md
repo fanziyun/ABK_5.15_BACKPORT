@@ -252,7 +252,7 @@ keys are reported in logcat (`ABK-Tunables`) and ignored.
 | `cfr.freeze` | `0` | quiesce a group during its sweep (undone in the same sweep) |
 | `cfr.quota_mb` | *(empty)* | cap the reclaimed bytes per group |
 | `cfr.group` | *(empty)* | group names to sweep; empty = every `uid_*` group (this ROM names its groups: `cfr.group=freeze-app game`) |
-| `iorap.native.enable` | `0` | enable the stock HyperOS `iorapd` on vermeer after the native V3 character device and ROM label are verified |
+| `iorap.native.enable` | `1` | enable the stock HyperOS `iorapd` on vermeer after the native driver and ROM label are verified; `0` opts out |
 | `report.logcat` | `1` | `0` silences the logcat mirror |
 
 **Measure before you enable the opt-in knobs.** `thp` and `swappiness` change
@@ -394,7 +394,7 @@ mislabel a whole run. The protocol, and what decides the shipped default, is
 
 The supervisors are zram, cfr, psi, lru_gen and readahead. Native iorap2 has no watcher: the stock framework starts collection and the stock daemon initiates preread.
 
-Set `iorap.native.enable=1` only with a tested matching driver. The companion uses the existing `PrereadEnable` init rule and never modifies the ROM package. The framework reads the property during initialization, so verify on the following boot as well. To roll back, set the key to `0` and run `action.sh iorap-policy` before disabling the companion or switching kernels. The uninstall hook restores an original `false` recorded by this module; ordinary KernelSU ZIP upgrades copy that rollback record into the staged module. Existing `true` settings are not taken over.
+`iorap.native.enable` defaults to `1` and takes effect only on vermeer with the matching driver and stock device label. The companion uses the ROM's `PrereadEnable` init rule from `post-fs-data` and retries from `service.sh` if early preparation fails. If activation was deferred, verify full framework integration on the following boot. To roll back, set the key to `0` and run `action.sh iorap-policy` before disabling the companion or switching kernels. The uninstall hook restores an original `false` recorded by this module; ordinary KernelSU ZIP upgrades copy that rollback record into the staged module. Existing `true` settings are not taken over.
 
 **Process names.** `ps` names a process after its `argv[0]`, so `service.sh` is not
 a useful answer to "what is this `sh` doing". Each spawn therefore creates

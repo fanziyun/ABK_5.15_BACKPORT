@@ -126,7 +126,7 @@
    在此之前任何 PR 的 Checks 里都不会出现这两条检查。
 
 ```bash
-R=fanziyun/ABK_5.15_BACKPORT
+R=fanziyun/Sailboat_kernel_5.15
 ABK=<你的 ABK fork>                            # 派发目标，例如 fan221153-blip/ABK
 gh secret set ABK_CI_TOKEN --repo $R          # 粘贴 PAT（只授权 $ABK，Actions read/write）
 gh variable set ABK_CI_REPO --repo $R --body "$ABK"
