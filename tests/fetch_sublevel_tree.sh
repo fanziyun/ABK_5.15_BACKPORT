@@ -87,6 +87,7 @@ FETCH_FILES=(
   include/linux/zsmalloc.h
   include/trace/hooks/dtask.h
   include/trace/hooks/mm.h
+  include/trace/hooks/vmscan.h
   include/trace/hooks/rwsem.h
   drivers/android/vendor_hooks.c
   kernel/cgroup/cgroup-internal.h
@@ -107,6 +108,8 @@ FETCH_FILES=(
   init/main.c
   net/core/sock.c
   block/blk-mq.c
+  drivers/block/loop.c
+  drivers/block/loop.h
   drivers/block/zram/Kconfig
   drivers/block/zram/zram_drv.h
   drivers/block/zram/zram_drv.c

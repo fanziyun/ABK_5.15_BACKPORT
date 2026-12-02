@@ -25,6 +25,7 @@ SCHED_FEAT_RE = re.compile(
 SCHED_FEAT_USE_RE = re.compile(r"sched_feat\(\s*([A-Za-z0-9_]+)\s*\)")
 
 DARK_GATES = {
+    "CONFIG_ZRAM_XR_GROUP": "XR group operations require the opt-in XR build tier",
     "CONFIG_ZRAM_WRITEBACK": (
         "ROM-integration tier, opt-in by decision (Batch 14): the target ROM "
         "disables zram bring-up outright, so default-on would buy nothing there "

@@ -25,3 +25,6 @@
     END { if (matched != 1) exit 1 }
   ' "$conf" > "$staged" && chmod 0644 "$staged" && mv -f "$staged" "$conf"
 ) || abort 'Unable to preserve the fault_around permission setting'
+
+. "$MODPATH/xr-extm-props.sh"
+abk_xr_extm_properties || ui_print 'XR ExtM properties will be retried on early boot'

@@ -253,6 +253,20 @@ abk_stable_backport_overlay_dynamic_readahead() {
     "$(abk_stable_backport_common_dir)" "$DEFCONFIG" "${SAIL_515_DYNAMIC_READAHEAD:-y}"
 }
 
+abk_stable_backport_overlay_smart_cache() {
+  local phase="$1" family mode
+  family="$(abk_stable_backport_target_family)" || family=unsupported
+  if [ "$family" != android13-5.15 ] && [ "${ABK_515_ALLOW_UNSUPPORTED:-0}" != 1 ]; then
+    return 0
+  fi
+  mode=n
+  if [[ "${SAIL_515_XR_ZRAM-1}" =~ ^[[:space:]]*1[[:space:]]*$ ]]; then
+    mode=y
+  fi
+  "$(abk_python)" "$MODULE_DIR/scripts/abk_smart_cache_overlay.py" "$phase" \
+    "$(abk_stable_backport_common_dir)" "$DEFCONFIG" "$mode"
+}
+
 abk_stable_backport_overlay_iorap2() {
   local mode="${ABK_515_IORAP2:-y}" family
   case "$mode" in
@@ -282,6 +296,7 @@ abk_stable_backport_apply_selected() {
       stable_backport_core)
         abk_stable_backport_preflight_core
         abk_stable_backport_overlay_dynamic_readahead check
+        abk_stable_backport_overlay_smart_cache check
         ;;
       stable_perf_backport) abk_stable_backport_preflight_perf ;;
       stable_display_fix) abk_stable_backport_preflight_display ;;
@@ -294,6 +309,7 @@ abk_stable_backport_apply_selected() {
       abk_stable_backport_overlay_of_address
       abk_stable_backport_overlay_iorap2
       abk_stable_backport_overlay_dynamic_readahead apply
+      abk_stable_backport_overlay_smart_cache apply
     fi
     # The moon_kmsg payload is a misc input feature; it rides with the perf
     # child so a per-child invocation still installs it exactly once.
@@ -309,6 +325,7 @@ abk_stable_backport_apply_selected() {
       stable_backport_core)
         abk_stable_backport_preflight_core
         abk_stable_backport_overlay_dynamic_readahead check
+        abk_stable_backport_overlay_smart_cache check
         ;;
       stable_perf_backport) abk_stable_backport_preflight_perf ;;
       stable_display_fix) abk_stable_backport_preflight_display ;;
@@ -319,5 +336,6 @@ abk_stable_backport_apply_selected() {
   abk_stable_backport_overlay_of_address
   abk_stable_backport_overlay_iorap2
   abk_stable_backport_overlay_dynamic_readahead apply
+  abk_stable_backport_overlay_smart_cache apply
   abk_stable_backport_overlay_moon_kmsg
 }

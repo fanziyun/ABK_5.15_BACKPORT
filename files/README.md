@@ -9,6 +9,12 @@ are overlaid when a new translation unit or a full revert requires it:
   Kconfig/Kbuild/defconfig and the narrow watermark helper. The rollback
   sentinel deletes the new file; the modified originals are restored.
 
+- `mm/smart_cache.c` — the XR-tier HyperOS SmartCache compatibility payload.
+  `scripts/abk_smart_cache_overlay.py` installs the file, Kconfig/Kbuild/defconfig,
+  the reclaim vendor hook and the missing memcg-hook declaration. The payload is
+  hash-pinned and all anchors are checked before any write. Its `.abk-orig`
+  sentinel deletes the new file on rollback; every modified original is restored.
+
 - `drivers/misc/iorap2.c` and `iorap2_v3.h` — the native HyperOS collector
   and its V3 and legacy preread ABIs. `scripts/abk_iorap2_overlay.py` installs
   both files and updates `drivers/misc/Kconfig`, `drivers/misc/Makefile`, and

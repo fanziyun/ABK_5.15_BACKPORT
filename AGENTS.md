@@ -366,10 +366,10 @@ them (the kernel tree to graft is always under `KERNEL_ROOT`, with `common/` bel
   `ABK_BUILD_KERNEL_VERSION` drive the family/sublevel detection in
   `stable_backport.sh`). `ABK_FEATURE_*` are the build's feature toggles.
 - `ABK_515_ALLOW_UNSUPPORTED`, `ABK_515_DEFCONFIG_ALIGN`,
-  `ABK_515_DEFCONFIG_ROM` and `ABK_515_DEFCONFIG_PSI` are **module-specific
+  `SAIL_515_DEFCONFIG_ROM` and `ABK_515_DEFCONFIG_PSI` are **module-specific
   overrides set by the user**, not by ABK. `ABK_515_KSU_MODULE=0` skips the
   runtime-companion bundle; `ABK_515_DEFCONFIG_ALIGN=1` adds the 6.6-GKI config
-  deltas, `ABK_515_DEFCONFIG_ROM=1` the ROM-integration tier (currently
+  deltas, `SAIL_515_DEFCONFIG_ROM=1` the ROM-integration tier (currently
   `CONFIG_ZRAM_WRITEBACK=y`, off by default) and `ABK_515_DEFCONFIG_PSI=1` the
   per-cgroup PSI tier, which drops `cgroup_disable=pressure` from
   `CONFIG_CMDLINE` (the baseline token hides every `CFTYPE_PRESSURE` file and
@@ -433,6 +433,13 @@ keep both sources, Kconfig, Kbuild and defconfig in sync.
 `SAIL_515_DYNAMIC_READAHEAD` defaults to `y` and builds the driver into the
 kernel; `m` builds a matching-kernel test `.ko` and `n` is a diagnostic
 opt-out. The companion owns only `enable`; the ROM owns `fault_around`. See `docs/dynamic_readahead.md`.
+
+`files/mm/smart_cache.c` is the XR-tier SmartCache compatibility payload.
+`scripts/abk_smart_cache_overlay.py` installs it with Kconfig/Kbuild/defconfig,
+the reclaim vendor hook and the missing memcg-hook declaration, validating every
+anchor before writing and pinning the payload hash. The `.abk-orig` sidecar
+carries a `sailboat_smart_cache` sentinel so rollback deletes the new file and
+restores all modified originals.
 
 What the repo **publishes** is only what the module needs: the registry
 (`scripts/`), its tests (`tests/`), the docs, `setup.sh`, `module.conf`, `public.md`

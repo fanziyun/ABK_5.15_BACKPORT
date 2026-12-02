@@ -3229,6 +3229,12 @@ _ALIGN_CONFIGS = [
 _ROM_CONFIGS = [
     ("ZRAM_WRITEBACK", "y"),
 ]
+_XR_CONFIGS = [
+    ("ZSMALLOC", "y"),
+    ("ZRAM", "y"),
+    ("ZRAM_XR_GROUP", "y"),
+    ("SMART_CACHE", "y"),
+]
 
 # Every Kconfig symbol this module adds, and the tier that enables it.
 _INTRODUCED_KCONFIG = {
@@ -3238,6 +3244,8 @@ _INTRODUCED_KCONFIG = {
     "LRU_GEN_ENABLED": "align",
     "ZSMALLOC_CHAIN_SIZE": None,
     "ZRAM_WRITEBACK": "rom",
+    "ZRAM_XR_GROUP": "xr",
+    "SMART_CACHE": "xr",
 }
 
 
@@ -3246,16 +3254,21 @@ _PSI_CMDLINE_TOKEN = "cgroup_disable=pressure"
 
 def _config_enablement_apply(ctx):
     align = os.environ.get("ABK_515_DEFCONFIG_ALIGN", "").strip() == "1"
-    rom = os.environ.get("ABK_515_DEFCONFIG_ROM", "").strip() == "1"
+    rom = os.environ.get("SAIL_515_DEFCONFIG_ROM",
+                         os.environ.get("ABK_515_DEFCONFIG_ROM", "")).strip() == "1"
     psi = os.environ.get("ABK_515_DEFCONFIG_PSI", "").strip() == "1"
     configs = list(_MODULE_CONFIGS)
     tiers = ["module-owned symbols only"]
     if align:
         configs += _ALIGN_CONFIGS
         tiers.append("6.6 GKI align")
-    if rom:
+    xr = os.environ.get("SAIL_515_XR_ZRAM", "1").strip() == "1"
+    if rom or xr:
         configs += _ROM_CONFIGS
         tiers.append("ROM integration")
+    if xr:
+        configs += _XR_CONFIGS
+        tiers.append("XR grouped writeback")
     if psi:
         tiers.append("per-cgroup PSI accounting")
     status, detail = ctx.enable_configs(configs)
@@ -4884,6 +4897,12 @@ import batch76_core_zram_size_1to1 as _b76_zram_size  # noqa: E402
 
 
 def _zram_disksize_1to1_apply(ctx):
+    try:
+        text = ctx.read(_b76_zram_size.ZRAM_C)
+    except FileNotFoundError:
+        text = ""
+    if "sailboat_xr_preserve_disksize" in text:
+        return "already_present", "XR overriding condition already present"
     status, _results, detail = apply_steps(ctx, _b76_zram_size.build_steps())
     if status is None:
         return "blocked_by_shape", detail
@@ -4900,6 +4919,24 @@ PATCH_GROUPS = PATCH_GROUPS + [
         ],
         ["drivers/block/zram/zram_drv.c"],
         _zram_disksize_1to1_apply,
+    ),
+]
+
+from batch82_core_zram_comp_stats import build_steps as _zram_comp_stats_steps  # noqa: E402
+
+
+def _zram_comp_size_stats_apply(ctx):
+    status, _results, detail = apply_steps(ctx, _zram_comp_stats_steps())
+    return (status or "blocked_by_shape"), detail
+
+
+PATCH_GROUPS = PATCH_GROUPS + [
+    PatchGroup(
+        "zram_comp_size_stats",
+        "HyperOS comp_size_stats compression-length counters on 4 KiB zram",
+        ["6.18 XR zram comp_size_stats and software write-path ABI"],
+        ["drivers/block/zram/zram_drv.c", "drivers/block/zram/zram_drv.h"],
+        _zram_comp_size_stats_apply,
     ),
 ]
 
@@ -5135,6 +5172,18 @@ PATCH_GROUPS = PATCH_GROUPS + _b72_scd.build_groups(PatchGroup)
 import batch73_core_swapin_window as _b73_swapin
 
 PATCH_GROUPS = PATCH_GROUPS + _b73_swapin.build_groups(PatchGroup)
+
+import batch83_core_xr_zram as _b83_xr
+
+PATCH_GROUPS = PATCH_GROUPS + _b83_xr.build_groups(PatchGroup)
+
+import batch84_core_xr_mctrl as _b84_xr_mctrl
+
+PATCH_GROUPS = PATCH_GROUPS + _b84_xr_mctrl.build_groups(PatchGroup)
+
+import batch84_core_xr_memcg_move as _b84_xr_move
+
+PATCH_GROUPS = PATCH_GROUPS + _b84_xr_move.build_groups(PatchGroup)
 
 if __name__ == "__main__":
     main()

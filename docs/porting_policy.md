@@ -424,6 +424,17 @@ not be half-patched.  That dependency runs the other way too, which is why Batch
 `already_present`): without it, Batch 41's second pass finds its offload-branch
 and drain anchors rewritten and reports `partial` on a tree Batch 71 already touched.
 
+Batch 84's `xr_mctrl_policy` is a separate additive group over Batch 83's
+output, so an older XR83 tree cannot skip the new fields through Batch 83's
+group-level `already_present` probe. `xr_memcg_move_charge` depends on the same
+`sailboat_xr_owner()` anchor and adds the swap headers needed for a live swap
+reference, the page offset and the atomic charge update. Its declaration is emitted before
+`mem_cgroup_move_swap_account()`, not beside the later Batch 83 declarations,
+because the call site precedes that block. The SmartCache file overlay likewise
+checks `include/trace/hooks/vmscan.h` before adding the memcg-hook declaration to
+`mm.h`; the supported 5.15 tree already declares the hook in `vmscan.h`, so a
+second declaration is a conflict rather than a repair.
+
 Batch 8's `rcu_nocb_cpu_default_all` is a three-file source graft:
 `kernel/rcu/Kconfig` adds the configuration symbol with a `default n` of its
 own, the kernel-parameter documentation records explicit-mask precedence, and
@@ -519,7 +530,7 @@ a function.
 One gap is deliberately **not** closed by the companion: the ROM's own zram
 daemon (`mmd_setup`, Android 16's Rust memory daemon) needs
 `CONFIG_ZRAM_WRITEBACK`, which no userspace can supply. Enabling it is a
-config-tier decision (`ABK_515_DEFCONFIG_ROM=1` → `CONFIG_ZRAM_WRITEBACK=y`,
+config-tier decision (`SAIL_515_DEFCONFIG_ROM=1` → `CONFIG_ZRAM_WRITEBACK=y`,
 off by default) and it now **coexists** with the algorithm policy: the companion
 takes writeback ownership only when the kernel exposes the node and nobody owns
 it (`backing_dev` is `none` and `mmd.setup_complete` is unset), preserves an

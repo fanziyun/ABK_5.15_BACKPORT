@@ -41,6 +41,10 @@ HyperOS port):
 | **a root writer can still take the primary over** | on the *unlocked* build a `swapoff` + `reset` + rebuild left the device on `[deflate]` (the kernel's own default is `lz4kd`, so it was written by hand) and the module did not notice for up to `zram.recomp.interval_sec` |
 | the ROM's zram daemon is dead | `CONFIG_ZRAM_WRITEBACK` is off, so the `writeback*` nodes do not exist; `mmd.setup_complete` is unset and `init.svc.mmd` does not exist. The ROM also sets `vendor.zram.disable=1` in `/product/etc/build.prop`, and the real bring-up owner is `/vendor/bin/init.kernel.post_boot.sh: configure_zram_parameters()` (disksize + `mkswap` + `swapon -p 32758`, no algorithm write at all) |
 
+## HyperOS XR ExtM properties
+
+On HyperOS, installation and `post-fs-data` persist `persist.sys.xring_extm.enable=true`, `persist.sys.umms=true`, `persist.sys.umms.v2=true`, and `persist.miui.extm.enable=1`. When `/sys/kernel/smart_cache/enable` exists, they also persist `persist.sys.stability.MultiCacheEnable=true` and `persist.sys.stability.SmartCacheEnable=true` so the ROM's existing `SmartCacheService` uses the kernel ABI. The values are kept across reboots (and are not reset on companion removal). These properties do not add kernel writeback support. If the zram driver exposes `zgroup_enable`, the companion leaves its compression, swap, capacity and backing configuration to the ROM even while the node reads `0`. The experimental XR tier requires [early ROM provisioning](../../docs/xr_zram.md); the companion does not create the XR backing loop.
+
 ## The fixed policy (and why you cannot change it)
 
 Compressing an exact 64 MiB ELF corpus on a single core, on a throwaway zram
@@ -129,7 +133,7 @@ Posture:
 * Writeback is **not** enabled on the reference device's stock kernel: that
   build has no `CONFIG_ZRAM_WRITEBACK`, the ROM sets `vendor.zram.disable=1`
   and its `mmd` never completes. `zram.writeback=auto` therefore only acts if
-  you turn the feature on in the kernel (`ABK_515_DEFCONFIG_ROM=1` adds
+  you turn the feature on in the kernel (`SAIL_515_DEFCONFIG_ROM=1` adds
   `CONFIG_ZRAM_WRITEBACK=y`) -- and once it is on, the SELinux rule below
   decides whether a writeback moves anything at all. Attaching a device is not
   worth anything on its own here: nothing on this ROM writes the `writeback`
@@ -515,7 +519,7 @@ kernel threads follow the same rule in the only form the kernel allows:
   target produced a WARN every tick (measured: 21 in two hours) and an unchanged
   `INFO zram mem_limit=…` line every tick for the life of the boot.
 * The writeback path (backing file + loop device + `backing_dev`) is verified
-  on device against the ROM-tier kernel (`ABK_515_DEFCONFIG_ROM=1`,
+  on device against the ROM-tier kernel (`SAIL_515_DEFCONFIG_ROM=1`,
   `CONFIG_ZRAM_WRITEBACK=y`): the helper's half creates a sparse 1 GiB file
   (1 MiB on disk), takes a free loop device and attaches it, and a 32 MiB
   writeback through a module-shaped attachment moves exactly the pages it should

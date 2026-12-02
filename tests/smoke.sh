@@ -58,6 +58,7 @@ SMOKE_FILES=(
   include/linux/psi.h
   include/trace/hooks/dtask.h
   include/trace/hooks/mm.h
+  include/trace/hooks/vmscan.h
   include/trace/hooks/rwsem.h
   drivers/android/vendor_hooks.c
   kernel/cgroup/cgroup-internal.h
@@ -78,6 +79,8 @@ SMOKE_FILES=(
   init/main.c
   net/core/sock.c
   block/blk-mq.c
+  drivers/block/loop.c
+  drivers/block/loop.h
   drivers/block/zram/Kconfig
   drivers/block/zram/zram_drv.h
   drivers/block/zram/zram_drv.c
@@ -168,6 +171,12 @@ dra_mode="${SAIL_515_DYNAMIC_READAHEAD:-y}"
 case "$dra_mode" in
   m|y) SMOKE_FILES+=(mm/Makefile) ;;
 esac
+
+smart_cache_mode=n
+if [[ "${SAIL_515_XR_ZRAM-1}" =~ ^[[:space:]]*1[[:space:]]*$ ]]; then
+  smart_cache_mode=y
+  SMOKE_FILES+=(mm/Kconfig mm/Makefile)
+fi
 
 case "${ABK_515_IORAP2:-y}" in
   m|y) SMOKE_FILES+=(drivers/misc/Kconfig drivers/misc/Makefile) ;;
@@ -446,7 +455,15 @@ grep -q "abk_cfr_reclaim_reclaimed" "$KERNEL_ROOT/common/mm/memcontrol.c" \
 # (otherwise ZRAM_MULTI_COMP recompression is a silent no-op on every
 # baseline), and the cgroup-v1 reclaim surface must exist for devices whose
 # memory controller is mounted v1 rather than under /sys/fs/cgroup.
-grep -q "abk_recomp_algo" "$KERNEL_ROOT/common/drivers/block/zram/zram_drv.c" \
+grep -q 'DEVICE_ATTR_RO(comp_size_stats)' "$KERNEL_ROOT/common/drivers/block/zram/zram_drv.c" \
+  || fail "HyperOS compression-size stats missing"
+grep -q 'static DEVICE_ATTR_RW(zgroup_enable)' "$KERNEL_ROOT/common/drivers/block/zram/zram_drv.c" \
+  || fail "XR zram group enable attribute missing"
+grep -q '"xswapd.swapout"' "$KERNEL_ROOT/common/mm/memcontrol.c" \
+  || fail "XR memcg v1 writeback control missing"
+grep -q 'sailboat_xr_loop_pin' "$KERNEL_ROOT/common/drivers/block/loop.c" \
+  || fail "XR zram loop pin missing"
+grep -q 'abk_recomp_algo' "$KERNEL_ROOT/common/drivers/block/zram/zram_drv.c" \
   || fail "zram secondary compressor registration missing"
 # The secondary algorithm is zstd and its parameter is read-only (0444): a
 # writable lz4hc default is what let the ROM's userspace daemon lock the
@@ -894,6 +911,31 @@ case "$dra_mode" in
     ;;
   n) [ ! -e "$KERNEL_ROOT/common/mm/dynamic_readahead.c" ] ;;
 esac
+case "$smart_cache_mode" in
+  y)
+    cmp "$MODULE_DIR/files/mm/smart_cache.c" "$KERNEL_ROOT/common/mm/smart_cache.c"
+    [ "$(head -n 1 "$KERNEL_ROOT/common/mm/smart_cache.c.abk-orig")" = \
+      "sailboat_smart_cache: new file created by the module; delete on rollback" ]
+    grep -qx "CONFIG_SMART_CACHE=y" "$DEFCONFIG"
+    grep -qx "CONFIG_ZRAM_XR_GROUP=y" "$DEFCONFIG"
+    [ "$(grep -c '^config SMART_CACHE$' "$KERNEL_ROOT/common/mm/Kconfig")" = 1 ]
+    [ "$(grep -c '+= smart_cache.o' "$KERNEL_ROOT/common/mm/Makefile")" = 1 ]
+    [ "$(grep -c 'DECLARE_HOOK(android_vh_smart_cache_should_reclaim,' \
+      "$KERNEL_ROOT/common/include/trace/hooks/mm.h")" = 1 ]
+    [ "$(grep -c 'EXPORT_TRACEPOINT_SYMBOL_GPL(android_vh_smart_cache_should_reclaim);' \
+      "$KERNEL_ROOT/common/drivers/android/vendor_hooks.c")" = 1 ]
+    [ "$(grep -c 'trace_android_vh_smart_cache_should_reclaim(' \
+      "$KERNEL_ROOT/common/mm/vmscan.c")" = 1 ]
+    [ "$(( $(grep -c 'DECLARE_HOOK(android_vh_shrink_node_memcgs,' \
+      "$KERNEL_ROOT/common/include/trace/hooks/mm.h") + \
+      $(grep -c 'DECLARE_HOOK(android_vh_shrink_node_memcgs,' \
+      "$KERNEL_ROOT/common/include/trace/hooks/vmscan.h") ))" = 1 ]
+    ;;
+  n)
+    [ ! -e "$KERNEL_ROOT/common/mm/smart_cache.c" ]
+    ! grep -qx "CONFIG_ZRAM_XR_GROUP=y" "$DEFCONFIG" || fail "XR config enabled despite opt-out"
+    ;;
+esac
 if grep -q "if (!trylock_page(page)) {" "$PAGE_IO"; then
   fail "the superseded trylock-skip survived in the drain"
 fi
@@ -1007,6 +1049,17 @@ case "$dra_mode" in
   m|y)
     [ ! -e "$KERNEL_ROOT/common/mm/dynamic_readahead.c" ] || fail "rollback left dynamic_readahead.c"
     for rel in mm/Kconfig mm/Makefile mm/page_alloc.c arch/arm64/configs/gki_defconfig; do
+      cmp "$SOURCE_TREE/$rel" "$KERNEL_ROOT/common/$rel"
+    done
+    ;;
+esac
+
+case "$smart_cache_mode" in
+  y)
+    [ ! -e "$KERNEL_ROOT/common/mm/smart_cache.c" ] || fail "rollback left smart_cache.c"
+    for rel in mm/Kconfig mm/Makefile include/trace/hooks/mm.h \
+      drivers/android/vendor_hooks.c mm/vmscan.c mm/filemap.c mm/page_alloc.c \
+      arch/arm64/configs/gki_defconfig; do
       cmp "$SOURCE_TREE/$rel" "$KERNEL_ROOT/common/$rel"
     done
     ;;

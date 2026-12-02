@@ -87,7 +87,8 @@ set:https://github.com/fanziyun/Sailboat_kernel_5.15.git#stable_display_fix;afte
 | variable | effect |
 |---|---|
 | `ABK_515_DEFCONFIG_ALIGN=1` | adds the 6.6-GKI config deltas (LRU_GEN, BBR, BLK_WBT, …) whose 5.15 code already exists |
-| `ABK_515_DEFCONFIG_ROM=1` | ROM-integration tier: enables `CONFIG_ZRAM_WRITEBACK` (off by default) |
+| `SAIL_515_XR_ZRAM=0` | [XR grouped writeback, UMMS controls and SmartCache](docs/xr_zram.md) are built by default; `0` opts out. Activating XR on the primary swap still requires adapted ROM backing provisioning |
+| `SAIL_515_DEFCONFIG_ROM=1` | Enables `CONFIG_ZRAM_WRITEBACK` independently when XR is disabled (legacy `ABK_515_DEFCONFIG_ROM` is used only if unset) |
 | `ABK_515_DEFCONFIG_PSI=1` | per-cgroup PSI tier: drops `cgroup_disable=pressure` (off by default) |
 | `ABK_515_KSU_MODULE=0` | skip packing the KernelSU module |
 
