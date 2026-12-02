@@ -1289,6 +1289,12 @@ MGLRU 压缩触发频率;后台抑制的收益(前台页缓存/IO 带宽保护)�
 载荷为活代码),`config_gate_audit.py` 对该 `.config` 通过(仅已记录的
 DARK_GATES,无本组新增)。
 
+<a id="batch-85"></a>
+
+## Batch 85（XR 构建档默认启用，v0.87.0，无新增组）
+
+- 未设置 `SAIL_515_XR_ZRAM` 时，按原有 `=1` 档构建：编入 XR 分组回写、UMMS/mctrl 接口和 SmartCache，以及 XR 所需的内建 zram 和标准回写。`=0` 保留非 XR 构建。其他档位和伴生策略不变；主 swap 的 XR 仍需要 [ROM backing 初始化适配](docs/xr_system_perf_init_patch.md)。
+
 <a id="batch-84"></a>
 
 ## Batch 84（HyperOS 系统 ABI 补齐与 SmartCache，v0.86.0，core 78 → 80 组）
@@ -8460,6 +8466,7 @@ suite 已覆盖的热点路径（fdtable/close_range/pid/slab/hugepage/io_uring/
 
 ## 附录：批次索引、候选、排除记录与禁区清单（原 `plan.md`）
 
+- [x] Batch 85：仅将现有 XR 构建档改为默认开启，见 [Batch 85](#batch-85)。
 - [~] Batch 84：HyperOS 系统 ABI、mctrl 扩展、move_charge 重归属与 SmartCache 兼容层；主机审计、参考树审计、本地编译和 CNB 完整构建通过，真机验收待完成，见 [Batch 84](#batch-84)。
 - [x] Batch 83：原厂三项移植的默认配置，见 [Batch 83](#batch-83)。
 - [~] XR Batch 83：XR 分组换页与安全 backing，静态门禁、独立 zram 真机 I/O 和普通/XR A/B 已通过，原厂自动接入与整机性能待验证，见 [XR Batch 83](#batch-83-xr)。

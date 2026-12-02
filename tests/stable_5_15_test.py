@@ -1967,10 +1967,13 @@ def test_config_tiers():
                  "SAIL_515_DEFCONFIG_ROM", "ABK_515_DEFCONFIG_PSI",
                  "SAIL_515_XR_ZRAM")
 
-    def enabled(env_name, psi_status="applied", psi_detail="probe-drop", *, env=None):
+    def enabled(env_name, psi_status="applied", psi_detail="probe-drop", *, env=None,
+                probe_default=False):
         saved = {k: os.environ.get(k) for k in ENV_NAMES}
         for key in saved:
             os.environ.pop(key, None)
+        if not probe_default:
+            os.environ["SAIL_515_XR_ZRAM"] = "0"
         if env_name:
             os.environ[env_name] = "1"
         if env:
@@ -2011,8 +2014,13 @@ def test_config_tiers():
     check("ROM tier prefers SAIL over ABK and retains a fallback",
           legacy_rom == preferred_rom == rom and "ZRAM_WRITEBACK" not in disabled_rom,
           (legacy_rom, preferred_rom, disabled_rom))
-    _s, _d, xr, _c = enabled("SAIL_515_XR_ZRAM")
-    check("XR opts into built-in zram, loop-backed writeback and group control",
+    _s, xr_detail, xr, xr_cmd = enabled("SAIL_515_XR_ZRAM")
+    _s, default_detail, default, default_cmd = enabled(None, probe_default=True)
+    check("unsetting the XR flag is equivalent to explicitly enabling only XR",
+          (default_detail, default, default_cmd) == (xr_detail, xr, xr_cmd)
+          and default_cmd is None and "LRU_GEN_ENABLED" not in default,
+          (default_detail, default, default_cmd))
+    check("XR enables built-in zram, loop-backed writeback and group control",
           all(xr.get(symbol) == "y" for symbol in
               ("ZRAM", "ZSMALLOC", "ZRAM_WRITEBACK", "ZRAM_XR_GROUP", "SMART_CACHE"))
           and "ZRAM_XR_GROUP" not in rom and "ZRAM_XR_GROUP" not in plain, xr)
@@ -3028,7 +3036,7 @@ def test_runtime_tunables_module():
     check("both module.conf versions move together",
           len(_versions) == 2 and _versions[0] == _versions[1], _versions)
     check("module.conf carries the released version",
-          _versions == ["0.86.0", "0.86.0"], _versions)
+          _versions == ["0.87.0", "0.87.0"], _versions)
 
     rule = (module_dir / "sepolicy.rule").read_text(encoding="utf-8")
     rule_statements = [line.strip() for line in rule.splitlines()

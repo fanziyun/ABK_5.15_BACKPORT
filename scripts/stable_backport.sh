@@ -259,10 +259,10 @@ abk_stable_backport_overlay_smart_cache() {
   if [ "$family" != android13-5.15 ] && [ "${ABK_515_ALLOW_UNSUPPORTED:-0}" != 1 ]; then
     return 0
   fi
-  case "${SAIL_515_XR_ZRAM:-0}" in
-    1) mode=y ;;
-    *) mode=n ;;
-  esac
+  mode=n
+  if [[ "${SAIL_515_XR_ZRAM-1}" =~ ^[[:space:]]*1[[:space:]]*$ ]]; then
+    mode=y
+  fi
   "$(abk_python)" "$MODULE_DIR/scripts/abk_smart_cache_overlay.py" "$phase" \
     "$(abk_stable_backport_common_dir)" "$DEFCONFIG" "$mode"
 }

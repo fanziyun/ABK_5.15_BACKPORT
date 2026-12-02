@@ -3262,7 +3262,7 @@ def _config_enablement_apply(ctx):
     if align:
         configs += _ALIGN_CONFIGS
         tiers.append("6.6 GKI align")
-    xr = os.environ.get("SAIL_515_XR_ZRAM", "").strip() == "1"
+    xr = os.environ.get("SAIL_515_XR_ZRAM", "1").strip() == "1"
     if rom or xr:
         configs += _ROM_CONFIGS
         tiers.append("ROM integration")

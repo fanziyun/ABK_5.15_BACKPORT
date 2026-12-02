@@ -1,6 +1,6 @@
 # HyperOS XR 分组回写（实验）
 
-`SAIL_515_XR_ZRAM=1` 开启 ARM64 4 KiB 的内建 XR 分组功能、系统 SmartCache ABI 和标准 zram 回写。只开 `SAIL_515_DEFCONFIG_ROM=1` 仍只有普通 `backing_dev` 回写。两档都不需要 `xr_compress.ko`；原来的 LZ4KD / Zstd 压缩和重压缩算法不变。UMMS 决定何时操作哪一组，压缩算法决定一页如何编码。这不是整个原厂 XR 套件：不包含 NodeCache 和 XRing 硬件；`xswapd` 只有下述保守后台档，不声称复刻原厂全部水位与筛选策略。
+`SAIL_515_XR_ZRAM` 默认 `1`，为 ARM64 4 KiB 构建内建 XR 分组功能、SmartCache ABI 及 XR 所需的标准 zram 回写。设为 `0` 退出 XR 档；此时可用 `SAIL_515_DEFCONFIG_ROM=1` 单独编入普通 `backing_dev` 回写。两档都不需要 `xr_compress.ko`；原来的 LZ4KD / Zstd 压缩和重压缩算法不变。UMMS 决定何时操作哪一组，压缩算法决定一页如何编码。这不是整个原厂 XR 套件：不包含 NodeCache 和 XRing 硬件；`xswapd` 只有下述保守后台档，不声称复刻原厂全部水位与筛选策略。
 
 ## ROM 接入
 

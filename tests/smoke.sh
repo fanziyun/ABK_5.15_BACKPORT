@@ -173,9 +173,10 @@ case "$dra_mode" in
 esac
 
 smart_cache_mode=n
-case "${SAIL_515_XR_ZRAM:-0}" in
-  1) smart_cache_mode=y; SMOKE_FILES+=(mm/Kconfig mm/Makefile) ;;
-esac
+if [[ "${SAIL_515_XR_ZRAM-1}" =~ ^[[:space:]]*1[[:space:]]*$ ]]; then
+  smart_cache_mode=y
+  SMOKE_FILES+=(mm/Kconfig mm/Makefile)
+fi
 
 case "${ABK_515_IORAP2:-y}" in
   m|y) SMOKE_FILES+=(drivers/misc/Kconfig drivers/misc/Makefile) ;;
@@ -916,6 +917,7 @@ case "$smart_cache_mode" in
     [ "$(head -n 1 "$KERNEL_ROOT/common/mm/smart_cache.c.abk-orig")" = \
       "sailboat_smart_cache: new file created by the module; delete on rollback" ]
     grep -qx "CONFIG_SMART_CACHE=y" "$DEFCONFIG"
+    grep -qx "CONFIG_ZRAM_XR_GROUP=y" "$DEFCONFIG"
     [ "$(grep -c '^config SMART_CACHE$' "$KERNEL_ROOT/common/mm/Kconfig")" = 1 ]
     [ "$(grep -c '+= smart_cache.o' "$KERNEL_ROOT/common/mm/Makefile")" = 1 ]
     [ "$(grep -c 'DECLARE_HOOK(android_vh_smart_cache_should_reclaim,' \
@@ -929,7 +931,10 @@ case "$smart_cache_mode" in
       $(grep -c 'DECLARE_HOOK(android_vh_shrink_node_memcgs,' \
       "$KERNEL_ROOT/common/include/trace/hooks/vmscan.h") ))" = 1 ]
     ;;
-  n) [ ! -e "$KERNEL_ROOT/common/mm/smart_cache.c" ] ;;
+  n)
+    [ ! -e "$KERNEL_ROOT/common/mm/smart_cache.c" ]
+    ! grep -qx "CONFIG_ZRAM_XR_GROUP=y" "$DEFCONFIG" || fail "XR config enabled despite opt-out"
+    ;;
 esac
 if grep -q "if (!trylock_page(page)) {" "$PAGE_IO"; then
   fail "the superseded trylock-skip survived in the drain"
